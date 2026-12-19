@@ -145,8 +145,8 @@
         </div>
       </button>
       <div id="promptWrap" class="prompt-wrap">
-        <div class="prompt-pill">
-          <input id="promptInput" class="prompt-input" type="text" placeholder="Was soll AURA auf deinem Handy tun?">
+        <form id="promptForm" class="prompt-pill" onsubmit="event.preventDefault(); submitPrompt();">
+          <input id="promptInput" class="prompt-input" type="text" enterkeyhint="send" placeholder="Was soll AURA auf deinem Handy tun?">
           <button id="micBtn" class="prompt-mic" type="button" aria-label="Spracheingabe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="9" y="2" width="6" height="12" rx="3"></rect>
@@ -154,12 +154,12 @@
               <line x1="12" y1="17" x2="12" y2="21"></line>
             </svg>
           </button>
-          <button id="sendBtn" class="prompt-send" type="button" aria-label="Starten">
+          <button id="sendBtn" class="prompt-send" type="submit" aria-label="Starten">
             <svg viewBox="0 0 24 24" fill="none">
               <path d="M12 4.2L19.2 19.2L12 16.1L4.8 19.2L12 4.2Z" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path>
             </svg>
           </button>
-        </div>
+        </form>
       </div>
       <div id="thoughtPill" class="thought-pill">
         <span class="thought-meta">
@@ -198,7 +198,6 @@
     const promptWrap = document.getElementById("promptWrap");
     const promptInput = document.getElementById("promptInput");
     const micBtn = document.getElementById("micBtn");
-    const sendBtn = document.getElementById("sendBtn");
     const thoughtStep = document.getElementById("thoughtStep");
     const thoughtText = document.getElementById("thoughtText");
     const confirmPill = document.getElementById("confirmPill");
@@ -271,8 +270,7 @@
     function hideResult() { resultCard.classList.remove("visible"); syncWindowMode(); }
 
     orbBtn.addEventListener("click", () => { if (running) window.AuraBridge?.stopAgent(); else togglePill(); });
-    sendBtn.addEventListener("click", submitPrompt);
-    promptInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitPrompt(); } });
+    promptInput.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.keyCode === 13) { e.preventDefault(); submitPrompt(); } });
     micBtn.addEventListener("click", () => window.AuraBridge?.startVoiceInput());
     toastPill.addEventListener("click", hideToast);
     document.getElementById("closeBtn").addEventListener("click", hideResult);
