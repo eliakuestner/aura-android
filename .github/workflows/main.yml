@@ -26,8 +26,9 @@ jobs:
 
       - name: Install Android 17 SDK (API 37)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-37"
+          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-37"
 
       - name: Cache Debug Keystore
         uses: actions/cache@v4
