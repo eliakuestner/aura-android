@@ -24,6 +24,17 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Install Android 17 SDK (API 37)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37"
+
+      - name: Cache Debug Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: aura-debug-keystore-v1
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
