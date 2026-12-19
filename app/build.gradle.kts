@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "de.aura.agent"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "de.aura.agent"
         minSdk = 30
-        targetSdk = 37
+        targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 6
         versionName = "1.1.0-android"
     }
