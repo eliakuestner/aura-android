@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>AURA Overlay</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: transparent !important;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Roboto", sans-serif;
+      -webkit-font-smoothing: antialiased; user-select: none;
+    }
+    .root { position: fixed; inset: 0; pointer-events: none; }
+    .edge-glow {
+      position: fixed; inset: 0; opacity: 0; pointer-events: none;
+      transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: inset 0 0 18px rgba(186,230,253,0.58), inset 0 0 54px rgba(56,189,248,0.42), inset 0 0 110px rgba(14,165,233,0.24);
+      animation: edgeBreathe 2.8s ease-in-out infinite;
+    }
+    .root.running .edge-glow { opacity: 1; }
+    @keyframes edgeBreathe {
+      0%, 100% { box-shadow: inset 0 0 16px rgba(186,230,253,0.48), inset 0 0 48px rgba(56,189,248,0.34), inset 0 0 100px rgba(14,165,233,0.20); }
+      50% { box-shadow: inset 0 0 26px rgba(224,242,254,0.72), inset 0 0 68px rgba(56,189,248,0.52), inset 0 0 130px rgba(167,139,250,0.24); }
+    }
+    .stage {
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      pointer-events: none; width: 100vw; padding: 0 14px;
+    }
+    .orb-button {
+      position: relative; width: 54px; height: 54px; border-radius: 50%;
+      border: none; padding: 0; background: transparent; pointer-events: auto;
+      outline: none; touch-action: none; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .orb-button:active { transform: scale(0.92); }
+    .orb-aura {
+      position: absolute; inset: -8px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(125,211,252,0.45) 0%, rgba(56,189,248,0.16) 52%, transparent 74%);
+      filter: blur(8px); pointer-events: none; animation: auraBreathe 4.2s ease-in-out infinite;
+    }
+    .root.running .orb-aura { animation: auraActive 1.35s ease-in-out infinite; }
+    .root.running .orb-sphere { animation: orbActivePulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+    .root.thinking .orb-sphere { animation: orbThinkPulse 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+    @keyframes orbActivePulse {
+      0%, 100% { transform: scale(0.96); box-shadow: 0 10px 28px rgba(56,189,248,0.45), 0 0 0 0 rgba(56,189,248,0.50); }
+      50% { transform: scale(1.12); box-shadow: 0 14px 40px rgba(56,189,248,0.72), 0 0 0 12px rgba(56,189,248,0.0); }
+    }
+    @keyframes orbThinkPulse {
+      0%, 100% { transform: scale(0.95); box-shadow: 0 10px 30px rgba(99,102,241,0.50), 0 0 0 0 rgba(125,211,252,0.58); }
+      50% { transform: scale(1.15); box-shadow: 0 16px 44px rgba(167,139,250,0.76), 0 0 0 14px rgba(167,139,250,0.0); }
+    }
+    @keyframes auraBreathe { 0%, 100% { transform: scale(0.96); opacity: 0.72; } 50% { transform: scale(1.08); opacity: 1; } }
+    @keyframes auraActive { 0%, 100% { transform: scale(1.0); opacity: 0.78; } 50% { transform: scale(1.42); opacity: 1; } }
+    .orb-sphere {
+      position: relative; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: #0EA5E9;
+      box-shadow: 0 10px 28px rgba(2,132,199,0.34), 0 3px 10px rgba(0,0,0,0.28), inset 0 2px 6px rgba(255,255,255,0.78), inset 0 -5px 12px rgba(3,105,161,0.45);
+    }
+    .orb-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .orb-sheen {
+      position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+      background: radial-gradient(ellipse 60% 38% at 34% 22%, rgba(255,255,255,0.76) 0%, rgba(255,255,255,0.14) 52%, transparent 78%),
+                  radial-gradient(circle at 70% 82%, rgba(186,230,253,0.35) 0%, transparent 55%);
+    }
+    .prompt-wrap { display: none; width: min(420px, 92vw); pointer-events: auto; animation: cardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+    .prompt-wrap.open { display: block; }
+    .prompt-pill {
+      display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; border-radius: 999px;
+      background: rgba(20, 20, 24, 0.92); border: 1px solid rgba(255,255,255,0.10);
+      box-shadow: 0 20px 44px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.10);
+    }
+    .prompt-input {
+      flex: 1; background: transparent; border: none; outline: none; color: #FAFAFA;
+      font-size: 14px; font-family: inherit; padding: 8px 0; min-width: 0;
+    }
+    .prompt-input::placeholder { color: #A1A1AA; }
+    .prompt-mic, .prompt-send {
+      width: 34px; height: 34px; border-radius: 50%; border: none; display: grid; place-items: center; flex-shrink: 0; padding: 0;
+    }
+    .prompt-mic { background: rgba(255,255,255,0.08); color: #D4D4D8; }
+    .prompt-mic.listening { background: rgba(239,68,68,0.9); color: #FFFFFF; }
+    .prompt-send { background: #FAFAFA; color: #18181B; }
+    .prompt-send svg { width: 15px; height: 15px; transform: translate(1px, -1px) rotate(45deg); }
+    .prompt-mic svg { width: 15px; height: 15px; }
+    .thought-pill {
+      display: none; align-items: flex-start; gap: 10px; padding: 10px 15px; border-radius: 18px;
+      background: rgba(20,20,24,0.90); border: 1px solid rgba(255,255,255,0.10); color: #F4F4F5;
+      font-size: 13px; line-height: 1.45; box-shadow: 0 16px 38px rgba(0,0,0,0.42);
+      max-width: min(420px, 92vw); pointer-events: auto;
+    }
+    .root.running .thought-pill { display: flex; }
+    .thought-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-top: 2px; }
+    .thought-dots { display: none; align-items: center; gap: 3px; }
+    .root.thinking .thought-dots { display: inline-flex; }
+    .thought-dots span { width: 5px; height: 5px; border-radius: 50%; background: #7DD3FC; animation: thinkDotBounce 1.1s ease-in-out infinite; }
+    .thought-dots span:nth-child(2) { animation-delay: 0.18s; }
+    .thought-dots span:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes thinkDotBounce { 0%, 80%, 100% { transform: scale(0.65); opacity: 0.4; } 40% { transform: scale(1.15); opacity: 1; } }
+    .thought-step { font-size: 11px; font-weight: 600; color: #7DD3FC; }
+    .thought-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .confirm-pill, .continue-pill {
+      display: none; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-radius: 999px;
+      background: rgba(20,20,24,0.94); border: 1px solid rgba(125,211,252,0.25); color: #FAFAFA;
+      font-size: 12.5px; box-shadow: 0 18px 40px rgba(0,0,0,0.45); pointer-events: auto;
+    }
+    .confirm-pill.visible, .continue-pill.visible { display: flex; }
+    .confirm-btn { padding: 6px 12px; border-radius: 999px; border: none; font-size: 12px; font-weight: 600; }
+    .confirm-allow { background: #FAFAFA; color: #18181B; }
+    .confirm-deny { background: rgba(255,255,255,0.12); color: #E4E4E7; }
+    .toast-pill {
+      display: none; padding: 9px 16px; border-radius: 20px; background: rgba(24,24,27,0.94); color: #FAFAFA;
+      font-size: 12.5px; box-shadow: 0 14px 34px rgba(0,0,0,0.40); pointer-events: auto;
+      max-width: min(420px, 92vw); overflow-wrap: anywhere;
+    }
+    .toast-pill.visible { display: block; }
+    .toast-pill.error { color: #FCA5A5; }
+    .toast-pill.success { color: #A7F3D0; }
+    .result-card {
+      display: none; flex-direction: column; gap: 12px; width: min(420px, 92vw); max-height: 50vh;
+      padding: 15px 16px; border-radius: 22px; background: rgba(20,20,24,0.94);
+      border: 1px solid rgba(255,255,255,0.10); color: #F4F4F5; box-shadow: 0 24px 54px rgba(0,0,0,0.52);
+      pointer-events: auto; animation: cardEnter 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .result-card.visible { display: flex; }
+    @keyframes cardEnter { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .result-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .result-title-wrap { display: flex; align-items: center; gap: 8px; }
+    .result-dot { width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #FFFFFF 0%, #7DD3FC 45%, #0284C7 100%); box-shadow: 0 0 10px rgba(56,189,248,0.65); }
+    .result-title { font-size: 13px; font-weight: 600; color: #E4E4E7; }
+    .result-actions { display: flex; gap: 6px; }
+    .result-icon-btn { width: 28px; height: 28px; border-radius: 50%; border: none; background: rgba(255,255,255,0.08); color: #D4D4D8; display: grid; place-items: center; }
+    .result-body { font-size: 13.5px; line-height: 1.58; color: #EDEDEF; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <div id="root" class="root">
+    <div class="edge-glow"></div>
+    <div id="stage" class="stage">
+      <button id="orbBtn" class="orb-button" type="button" aria-label="AURA">
+        <div class="orb-aura"></div>
+        <div class="orb-sphere">
+          <canvas id="orbCanvas" class="orb-canvas"></canvas>
+          <div class="orb-sheen"></div>
+        </div>
+      </button>
+      <div id="promptWrap" class="prompt-wrap">
+        <div class="prompt-pill">
+          <input id="promptInput" class="prompt-input" type="text" placeholder="Was soll AURA auf deinem Handy tun?">
+          <button id="micBtn" class="prompt-mic" type="button" aria-label="Spracheingabe">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+              <path d="M5 10a7 7 0 0 0 14 0"></path>
+              <line x1="12" y1="17" x2="12" y2="21"></line>
+            </svg>
+          </button>
+          <button id="sendBtn" class="prompt-send" type="button" aria-label="Starten">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M12 4.2L19.2 19.2L12 16.1L4.8 19.2L12 4.2Z" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="thoughtPill" class="thought-pill">
+        <span class="thought-meta">
+          <span class="thought-dots"><span></span><span></span><span></span></span>
+          <span id="thoughtStep" class="thought-step">1/10</span>
+        </span>
+        <span id="thoughtText" class="thought-text">Analysiere Bildschirm...</span>
+      </div>
+      <div id="confirmPill" class="confirm-pill">
+        <span id="confirmText">Aktion bestätigen?</span>
+        <button id="confirmAllow" class="confirm-btn confirm-allow" type="button">Ausführen</button>
+        <button id="confirmDeny" class="confirm-btn confirm-deny" type="button">Abbrechen</button>
+      </div>
+      <div id="continuePill" class="continue-pill">
+        <span id="continueText">10 Schritte erreicht – weitermachen?</span>
+        <button id="continueYes" class="confirm-btn confirm-allow" type="button">Weiter</button>
+        <button id="continueNo" class="confirm-btn confirm-deny" type="button">Stopp</button>
+      </div>
+      <div id="toastPill" class="toast-pill"></div>
+      <div id="resultCard" class="result-card">
+        <div class="result-head">
+          <div class="result-title-wrap"><span class="result-dot"></span><span class="result-title">AURA</span></div>
+          <div class="result-actions">
+            <button id="copyBtn" class="result-icon-btn" type="button" title="Kopieren">⧉</button>
+            <button id="closeBtn" class="result-icon-btn" type="button" title="Schließen">✕</button>
+          </div>
+        </div>
+        <div id="resultBody" class="result-body"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const root = document.getElementById("root");
+    const orbBtn = document.getElementById("orbBtn");
+    const orbCanvas = document.getElementById("orbCanvas");
+    const promptWrap = document.getElementById("promptWrap");
+    const promptInput = document.getElementById("promptInput");
+    const micBtn = document.getElementById("micBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const thoughtStep = document.getElementById("thoughtStep");
+    const thoughtText = document.getElementById("thoughtText");
+    const confirmPill = document.getElementById("confirmPill");
+    const confirmText = document.getElementById("confirmText");
+    const continuePill = document.getElementById("continuePill");
+    const continueText = document.getElementById("continueText");
+    const toastPill = document.getElementById("toastPill");
+    const resultCard = document.getElementById("resultCard");
+    const resultBody = document.getElementById("resultBody");
+
+    let running = false, thinking = false, pillOpen = false, lastResult = "", toastTimer = null;
+
+    const S = 54, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    orbCanvas.width = S * dpr; orbCanvas.height = S * dpr;
+    const ctx = orbCanvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let orbTime = 0, thinkBlend = 0;
+
+    function drawOrb() {
+      thinkBlend += ((thinking ? 1 : 0) - thinkBlend) * 0.06;
+      orbTime += 0.018 + (running ? 0.022 : 0) + thinkBlend * 0.068;
+      const t = orbTime, cx = S / 2, cy = S / 2;
+      const hueShift = thinkBlend * (Math.sin(t * 0.9) * 48 + 38);
+      const baseHue1 = Math.round(199 + hueShift), baseHue2 = Math.round(204 + hueShift * 1.15);
+
+      const base = ctx.createRadialGradient(cx * 0.85, cy * 0.75, 2, cx, cy, S * 0.62);
+      base.addColorStop(0, `hsl(${baseHue1}, 95%, 92%)`);
+      base.addColorStop(0.45, `hsl(${baseHue1}, 90%, ${Math.round(58 + thinkBlend * 6)}%)`);
+      base.addColorStop(1, `hsl(${baseHue2}, 86%, ${Math.round(34 + thinkBlend * 8)}%)`);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = base; ctx.fillRect(0, 0, S, S);
+
+      const orbitBoost = 1 + thinkBlend * 0.32;
+      const blobs = [
+        { x: cx + Math.cos(t * 1.18) * 14 * orbitBoost, y: cy + Math.sin(t * 0.94) * 12 * orbitBoost, r: 26, c0: `hsla(${Math.round(198 + hueShift * 0.6)}, 100%, 94%, 0.92)`, c1: "hsla(198, 95%, 74%, 0)" },
+        { x: cx + Math.cos(t * 0.85 + 2.1) * 15 * orbitBoost, y: cy + Math.sin(t * 1.35 + 1.2) * 14 * orbitBoost, r: 28, c0: `hsla(${Math.round(202 + hueShift * 1.4)}, 94%, 64%, 0.90)`, c1: "hsla(202, 92%, 52%, 0)" },
+        { x: cx + Math.sin(t * 1.45 + 4.0) * 13 * orbitBoost, y: cy + Math.cos(t * 1.1 + 3.1) * 13 * orbitBoost, r: 23, c0: `hsla(${Math.round(268 + Math.sin(t * 1.2) * 32)}, 92%, 76%, ${(0.52 + thinkBlend * 0.42).toFixed(2)})`, c1: "hsla(270, 90%, 68%, 0)" },
+        { x: cx + Math.cos(t * 1.7 + 5.2) * 11 * orbitBoost, y: cy + Math.sin(t * 1.3 + 0.5) * 12 * orbitBoost, r: 21, c0: `hsla(${Math.round(174 + thinkBlend * 145)}, 95%, 72%, ${(0.72 + thinkBlend * 0.22).toFixed(2)})`, c1: "hsla(185, 92%, 60%, 0)" }
+      ];
+      ctx.globalCompositeOperation = "screen";
+      for (const b of blobs) {
+        const g = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, b.r);
+        g.addColorStop(0, b.c0); g.addColorStop(1, b.c1);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalCompositeOperation = "source-over";
+      requestAnimationFrame(drawOrb);
+    }
+    requestAnimationFrame(drawOrb);
+
+    function syncWindowMode() {
+      const expanded = pillOpen || running || confirmPill.classList.contains("visible") ||
+                       continuePill.classList.contains("visible") || toastPill.classList.contains("visible") ||
+                       resultCard.classList.contains("visible");
+      if (window.AuraBridge) window.AuraBridge.setOverlayMode(expanded, pillOpen);
+    }
+    function togglePill(force = null) {
+      pillOpen = force !== null ? force : !pillOpen;
+      promptWrap.classList.toggle("open", pillOpen && !running);
+      if (pillOpen && !running) { hideToast(); hideResult(); syncWindowMode(); setTimeout(() => promptInput.focus(), 80); }
+      else { promptInput.blur(); syncWindowMode(); }
+    }
+    function submitPrompt() {
+      const goal = promptInput.value.trim();
+      if (!goal) return;
+      promptInput.value = ""; togglePill(false);
+      if (window.AuraBridge) window.AuraBridge.startAgent(goal);
+    }
+    function hideToast() { clearTimeout(toastTimer); toastPill.classList.remove("visible"); syncWindowMode(); }
+    function hideResult() { resultCard.classList.remove("visible"); syncWindowMode(); }
+
+    orbBtn.addEventListener("click", () => { if (running) window.AuraBridge?.stopAgent(); else togglePill(); });
+    sendBtn.addEventListener("click", submitPrompt);
+    promptInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitPrompt(); } });
+    micBtn.addEventListener("click", () => window.AuraBridge?.startVoiceInput());
+    toastPill.addEventListener("click", hideToast);
+    document.getElementById("closeBtn").addEventListener("click", hideResult);
+    document.getElementById("copyBtn").addEventListener("click", () => { if (lastResult) window.AuraBridge?.copyText(lastResult); });
+    document.getElementById("confirmAllow").addEventListener("click", () => { confirmPill.classList.remove("visible"); syncWindowMode(); window.AuraBridge?.resolveConfirm(true); });
+    document.getElementById("confirmDeny").addEventListener("click", () => { confirmPill.classList.remove("visible"); syncWindowMode(); window.AuraBridge?.resolveConfirm(false); });
+    document.getElementById("continueYes").addEventListener("click", () => { continuePill.classList.remove("visible"); syncWindowMode(); window.AuraBridge?.resolveContinue(true); });
+    document.getElementById("continueNo").addEventListener("click", () => { continuePill.classList.remove("visible"); syncWindowMode(); window.AuraBridge?.resolveContinue(false); });
+
+    window.AuraUI = {
+      setRunning(isRunning, round, maxRounds, message, phase) {
+        running = !!isRunning; thinking = running && (phase === "thinking" || phase === "verifying");
+        root.classList.toggle("running", running); root.classList.toggle("thinking", thinking);
+        if (running) { togglePill(false); hideToast(); hideResult(); if (round) thoughtStep.textContent = `${round}/${maxRounds}`; if (message) thoughtText.textContent = message; }
+        else { confirmPill.classList.remove("visible"); continuePill.classList.remove("visible"); }
+        syncWindowMode();
+      },
+      showToast(text, type = "info") {
+        clearTimeout(toastTimer); toastPill.textContent = text; toastPill.className = `toast-pill visible ${type}`;
+        syncWindowMode(); toastTimer = setTimeout(hideToast, type === "error" ? 6500 : 4200);
+      },
+      showResult(text) { hideToast(); lastResult = String(text || ""); resultBody.textContent = lastResult; resultCard.classList.add("visible"); syncWindowMode(); },
+      showConfirm(label) { confirmText.textContent = `„${label}“ ausführen?`; confirmPill.classList.add("visible"); syncWindowMode(); },
+      showContinue(text) { continueText.textContent = text || "Schritte erreicht – weitermachen?"; continuePill.classList.add("visible"); syncWindowMode(); },
+      setVoiceListening(active) { micBtn.classList.toggle("listening", !!active); },
+      setVoiceResult(text) { micBtn.classList.remove("listening"); if (text) { promptInput.value = text; submitPrompt(); } },
+      openPrompt() { togglePill(true); }
+    };
+  </script>
+</body>
+</html>

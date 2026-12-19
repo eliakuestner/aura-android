@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>AURA Android</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body { background: #111113; color: #FAFAFA; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Roboto", sans-serif; min-height: 100vh; }
+    .wrap { max-width: 480px; margin: 0 auto; padding: 20px 18px 36px; display: flex; flex-direction: column; gap: 16px; }
+    .header { display: flex; align-items: center; justify-content: space-between; }
+    .identity { display: flex; align-items: center; gap: 12px; }
+    .mini-orb { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, #FFFFFF 0%, #BAE6FD 28%, #38BDF8 62%, #0284C7 100%); box-shadow: 0 0 16px rgba(56,189,248,0.55), inset 0 1px 3px rgba(255,255,255,0.8); }
+    h1 { font-size: 17px; font-weight: 650; letter-spacing: 0.02em; line-height: 1.1; }
+    .ver { font-size: 11.5px; color: #71717A; }
+    .hero-btn { width: 100%; height: 48px; border-radius: 14px; border: none; background: linear-gradient(135deg, #38BDF8 0%, #0284C7 100%); color: #FFFFFF; font-size: 14.5px; font-weight: 650; box-shadow: 0 10px 28px rgba(14,165,233,0.32); }
+    .hero-btn.running { background: #27272A; color: #FCA5A5; box-shadow: none; border: 1px solid rgba(252,165,165,0.25); }
+    .card { padding: 14px; border-radius: 14px; background: #18181B; border: 1px solid #27272A; display: flex; flex-direction: column; gap: 12px; }
+    .perm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .perm-info { display: flex; flex-direction: column; gap: 2px; }
+    .perm-title { font-size: 13px; font-weight: 550; color: #F4F4F5; }
+    .perm-sub { font-size: 11.5px; color: #A1A1AA; }
+    .pill-btn { padding: 7px 12px; border-radius: 999px; border: none; background: #27272A; color: #FAFAFA; font-size: 11.5px; font-weight: 600; flex-shrink: 0; }
+    .pill-btn.ok { background: rgba(16,185,129,0.16); color: #6EE7B7; }
+    .section { display: flex; flex-direction: column; gap: 12px; }
+    .row-2 { display: flex; gap: 10px; }
+    .row-2 .field { flex: 1; min-width: 0; }
+    .row-2 .field.small { flex: 0 0 96px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .label { font-size: 11.5px; font-weight: 500; color: #A1A1AA; }
+    input[type="password"], input[type="number"], select { width: 100%; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid #27272A; background: #18181B; color: #FAFAFA; font-size: 13px; font-family: inherit; outline: none; }
+    .switch-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #E4E4E7; }
+    .switch-row input { display: none; }
+    .slider { position: relative; width: 38px; height: 22px; border-radius: 999px; background: #3F3F46; transition: background 0.2s ease; flex-shrink: 0; }
+    .slider::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #FAFAFA; transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+    .switch-row input:checked + .slider { background: #FAFAFA; }
+    .switch-row input:checked + .slider::after { background: #111113; transform: translateX(16px); }
+    .actions { display: flex; gap: 10px; }
+    .btn { flex: 1; height: 42px; border-radius: 12px; border: none; font-size: 13px; font-weight: 600; font-family: inherit; }
+    .btn.primary { background: #FAFAFA; color: #09090B; }
+    .btn.secondary { background: #222226; color: #E4E4E7; }
+    .ghost-btn { width: 100%; padding: 10px 12px; border-radius: 10px; border: none; background: #222226; color: #E4E4E7; font-size: 12px; font-weight: 500; }
+    .status-msg { min-height: 18px; font-size: 12px; color: #A1A1AA; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div class="identity">
+        <div class="mini-orb"></div>
+        <div><h1>AURA</h1><span class="ver">v0.6.2 · Android Agent</span></div>
+      </div>
+    </header>
+    <button id="btn-toggle-overlay" class="hero-btn" type="button">AURA Overlay starten</button>
+    <section class="card">
+      <div class="perm-row">
+        <div class="perm-info"><span class="perm-title">Über anderen Apps einblenden</span><span class="perm-sub">Für die schwebende Agent-Bubble</span></div>
+        <button id="perm-overlay" class="pill-btn" type="button">Aktivieren</button>
+      </div>
+      <div class="perm-row">
+        <div class="perm-info"><span class="perm-title">Bedienungshilfe (Screen Agent)</span><span class="perm-sub">Liest UI-Struktur & steuert Apps</span></div>
+        <button id="perm-a11y" class="pill-btn" type="button">Aktivieren</button>
+      </div>
+    </section>
+    <section class="section">
+      <label class="field"><span class="label">Gemini API-Key</span><input id="cfg-apikey" type="password" placeholder="AIzaSy..." autocomplete="off"></label>
+      <div class="row-2">
+        <label class="field"><span class="label">Modell</span>
+          <select id="cfg-model">
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+            <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+            <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          </select>
+        </label>
+        <label class="field small"><span class="label">Max. Runden</span><input id="cfg-maxrounds" type="number" min="3" max="25" value="10"></label>
+      </div>
+    </section>
+    <section class="card">
+      <label class="switch-row"><span>Auto-Routing (Speed-First)</span><input id="cfg-autoroute" type="checkbox" checked><span class="slider"></span></label>
+      <label class="switch-row"><span>Vision-Screenshots mitsenden</span><input id="cfg-vision" type="checkbox" checked><span class="slider"></span></label>
+      <label class="switch-row"><span>Sprachausgabe (TTS Kurzansagen)</span><input id="cfg-tts" type="checkbox"><span class="slider"></span></label>
+      <label class="switch-row"><span>Bestätigung bei kritischen Klicks</span><input id="cfg-safety" type="checkbox" checked><span class="slider"></span></label>
+    </section>
+    <section class="section">
+      <div id="quota-info" style="font-size:11.5px;color:#A1A1AA;">Tageskontingent lädt...</div>
+      <button id="btn-clear-mem" class="ghost-btn" type="button">Session-Memory zurücksetzen</button>
+    </section>
+    <div class="actions">
+      <button id="btn-test" class="btn secondary" type="button">Verbindung testen</button>
+      <button id="btn-save" class="btn primary" type="button">Speichern</button>
+    </div>
+    <div id="status-msg" class="status-msg"></div>
+  </div>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const statusMsg = $("#status-msg"), btnOverlay = $("#btn-toggle-overlay");
+    function readConfig() {
+      return {
+        apiKey: $("#cfg-apikey").value.trim(), model: $("#cfg-model").value,
+        maxRounds: Math.max(3, Math.min(25, Number($("#cfg-maxrounds").value) || 10)),
+        autoRouting: $("#cfg-autoroute").checked, visionEnabled: $("#cfg-vision").checked,
+        ttsEnabled: $("#cfg-tts").checked, safetyGuard: $("#cfg-safety").checked
+      };
+    }
+    function refreshAll() {
+      if (!window.SettingsBridge) return;
+      const cfg = JSON.parse(window.SettingsBridge.getConfigJson());
+      $("#cfg-apikey").value = cfg.apiKey || ""; $("#cfg-model").value = cfg.model || "gemini-3.5-flash-lite";
+      $("#cfg-maxrounds").value = cfg.maxRounds || 10; $("#cfg-autoroute").checked = cfg.autoRouting !== false;
+      $("#cfg-vision").checked = cfg.visionEnabled !== false; $("#cfg-tts").checked = cfg.ttsEnabled === true;
+      $("#cfg-safety").checked = cfg.safetyGuard !== false;
+      const st = JSON.parse(window.SettingsBridge.getStatusJson());
+      const pOv = $("#perm-overlay"); pOv.textContent = st.hasOverlay ? "Aktiv ✓" : "Aktivieren"; pOv.classList.toggle("ok", !!st.hasOverlay);
+      const pA11y = $("#perm-a11y"); pA11y.textContent = st.hasAccessibility ? "Aktiv ✓" : "Aktivieren"; pA11y.classList.toggle("ok", !!st.hasAccessibility);
+      btnOverlay.textContent = st.overlayRunning ? "AURA Overlay beenden" : "AURA Overlay starten";
+      btnOverlay.classList.toggle("running", !!st.overlayRunning);
+      $("#quota-info").textContent = `Heute: Hydrogen ${st.hydrogenCount}/20 · Flash-Lite ${st.flashCount}/500 · Memory: ${st.memoryCount}`;
+    }
+    $("#perm-overlay").addEventListener("click", () => window.SettingsBridge?.requestOverlayPermission());
+    $("#perm-a11y").addEventListener("click", () => window.SettingsBridge?.requestAccessibilityPermission());
+    btnOverlay.addEventListener("click", () => { window.SettingsBridge?.saveConfigJson(JSON.stringify(readConfig())); window.SettingsBridge?.toggleOverlay(); setTimeout(refreshAll, 300); });
+    $("#btn-save").addEventListener("click", () => { window.SettingsBridge?.saveConfigJson(JSON.stringify(readConfig())); statusMsg.textContent = "✓ Gespeichert."; });
+    $("#btn-test").addEventListener("click", () => { const cfg = readConfig(); if (!cfg.apiKey) { statusMsg.textContent = "Bitte zuerst einen API-Key eingeben."; return; } statusMsg.textContent = "Teste Verbindung..."; window.SettingsBridge?.testApi(JSON.stringify(cfg)); });
+    $("#btn-clear-mem").addEventListener("click", () => { window.SettingsBridge?.clearMemory(); statusMsg.textContent = "✓ Session-Memory geleert."; refreshAll(); });
+    window.onApiTestResult = (ok, msg) => { statusMsg.textContent = ok ? `✓ ${msg}` : `✕ ${msg}`; };
+    window.onAppResume = refreshAll;
+    refreshAll();
+  </script>
+</body>
+</html>

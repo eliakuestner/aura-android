@@ -1,0 +1,256 @@
+package de.aura.agent
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.util.Base64
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
+
+data class UiElement(
+    val id: Int,
+    val className: String,
+    val label: String,
+    val clickable: Boolean,
+    val editable: Boolean,
+    val rect: Rect,
+    val centerXNorm: Double,
+    val centerYNorm: Double
+)
+
+data class ScreenSnapshot(
+    val packageName: String,
+    val screenText: String,
+    val elements: List<UiElement>,
+    val screenshotBase64: String? = null
+)
+
+class AuraAccessibilityService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var instance: AuraAccessibilityService? = null
+            private set
+    }
+
+    private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (instance === this) instance = null
+    }
+
+    fun captureScreenSnapshot(screenshotBase64: String? = null): ScreenSnapshot {
+        nodeMap.clear()
+        val dm = resources.displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast(1)
+        val screenH = dm.heightPixels.coerceAtLeast(1)
+
+        val root = rootInActiveWindow ?: return ScreenSnapshot(
+            packageName = "unknown",
+            screenText = "(Kein aktives Fenster erkannt)",
+            elements = emptyList(),
+            screenshotBase64 = screenshotBase64
+        )
+
+        val pkg = root.packageName?.toString() ?: "unknown"
+        val elements = mutableListOf<UiElement>()
+        val textParts = mutableListOf<String>()
+        var idCounter = 1
+
+        fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 28 || elements.size >= 80) return
+            if (!node.isVisibleToUser) return
+
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.trim().orEmpty() else ""
+            val label = (text.ifBlank { desc }.ifBlank { hint }).replace(Regex("\\s+"), " ").take(72)
+
+            if (text.isNotBlank() && textParts.size < 60) {
+                textParts.add(text.take(120))
+            }
+
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val validBounds = rect.width() >= 8 && rect.height() >= 8 &&
+                rect.bottom > 0 && rect.top < screenH && rect.right > 0 && rect.left < screenW
+
+            val isInteractive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable
+            if (validBounds && isInteractive && (label.isNotBlank() || node.isEditable)) {
+                val id = idCounter++
+                nodeMap[id] = node
+                val shortClass = node.className?.toString()?.substringAfterLast('.') ?: "View"
+                elements.add(
+                    UiElement(
+                        id = id,
+                        className = shortClass,
+                        label = label.ifBlank { "(Eingabefeld)" },
+                        clickable = node.isClickable,
+                        editable = node.isEditable,
+                        rect = rect,
+                        centerXNorm = rect.exactCenterX().toDouble() / screenW.toDouble(),
+                        centerYNorm = rect.exactCenterY().toDouble() / screenH.toDouble()
+                    )
+                )
+            }
+
+            for (i in 0 until node.childCount) {
+                traverse(node.getChild(i), depth + 1)
+            }
+        }
+
+        traverse(root, 0)
+        val joinedText = textParts.distinct().joinToString(" · ").take(2000)
+        return ScreenSnapshot(pkg, joinedText, elements, screenshotBase64)
+    }
+
+    suspend fun takeVisionScreenshotBase64(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            try {
+                                val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                screenshot.hardwareBuffer.close()
+                                if (hwBitmap == null) { cont.resume(null); return }
+                                val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                hwBitmap.recycle()
+                                val targetW = 540
+                                val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
+                                val scaled = if (scale < 1f) {
+                                    Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true)
+                                } else soft
+                                if (scaled !== soft) soft.recycle()
+                                val baos = ByteArrayOutputStream()
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+                                scaled.recycle()
+                                cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
+                            } catch (_: Exception) { cont.resume(null) }
+                        }
+                        override fun onFailure(errorCode: Int) { cont.resume(null) }
+                    }
+                )
+            } catch (_: Exception) { cont.resume(null) }
+        }
+    }
+
+    fun getElementLabel(id: Int): String {
+        val n = nodeMap[id] ?: return "#$id"
+        return (n.text?.toString() ?: n.contentDescription?.toString() ?: "#$id").take(36)
+    }
+
+    suspend fun tapElement(id: Int): Boolean {
+        val node = nodeMap[id] ?: return false
+        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        return dispatchTap(r.exactCenterX(), r.exactCenterY())
+    }
+
+    suspend fun tapAtNormalized(x: Double, y: Double): Boolean {
+        val dm = resources.displayMetrics
+        val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
+        val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
+        return dispatchTap(px, py)
+    }
+
+    suspend fun typeIntoElement(id: Int, text: String): Boolean {
+        val node = nodeMap[id] ?: return false
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        dispatchTap(r.exactCenterX(), r.exactCenterY())
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    suspend fun scrollScreen(direction: String): Boolean {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        return when (direction.lowercase()) {
+            "up" -> dispatchSwipe(w * 0.5f, h * 0.30f, w * 0.5f, h * 0.78f, 340L)
+            "left" -> dispatchSwipe(w * 0.80f, h * 0.50f, w * 0.20f, h * 0.50f, 320L)
+            "right" -> dispatchSwipe(w * 0.20f, h * 0.50f, w * 0.80f, h * 0.50f, 320L)
+            else -> dispatchSwipe(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.28f, 340L)
+        }
+    }
+
+    suspend fun swipeNormalized(x1: Double, y1: Double, x2: Double, y2: Double): Boolean {
+        val dm = resources.displayMetrics
+        val px1 = if (x1 in 0.0..1.0) (x1 * dm.widthPixels).toFloat() else x1.toFloat()
+        val py1 = if (y1 in 0.0..1.0) (y1 * dm.heightPixels).toFloat() else y1.toFloat()
+        val px2 = if (x2 in 0.0..1.0) (x2 * dm.widthPixels).toFloat() else x2.toFloat()
+        val py2 = if (y2 in 0.0..1.0) (y2 * dm.heightPixels).toFloat() else y2.toFloat()
+        return dispatchSwipe(px1, py1, px2, py2, 360L)
+    }
+
+    fun openAppByName(query: String): Boolean {
+        val q = query.trim().lowercase()
+        val pm = packageManager
+        pm.getLaunchIntentForPackage(query.trim())?.let { intent ->
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            return true
+        }
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val match = apps.firstOrNull {
+            val label = it.loadLabel(pm).toString().lowercase()
+            val pkg = it.activityInfo.packageName.lowercase()
+            label == q || label.contains(q) || pkg.contains(q)
+        } ?: return false
+        val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launch)
+        return true
+    }
+
+    private suspend fun dispatchTap(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
+            override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }
+        }, null)
+        if (!ok) cont.resume(false)
+    }
+
+    private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }
+            }, null)
+            if (!ok) cont.resume(false)
+        }
+}
