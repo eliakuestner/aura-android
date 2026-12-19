@@ -50,12 +50,6 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
 
-    private var savedOrbX = 0
-    private var savedOrbY = 0
-    private var dragStartX = 0
-    private var dragStartY = 0
-    private var isExpanded = false
-
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate() {
         super.onCreate()
@@ -80,7 +74,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // WINDOW A: Fullscreen Edge-to-Edge Effects Layer (Touch-through!)
+        // WINDOW A: True Edge-to-Edge Fullscreen Effects (covers StatusBar + NavigationBar!)
         effectsWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -101,19 +95,14 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0 // Draw behind BOTH status bar and bottom navigation bar!
+            }
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: Floating Orb & HUD
-        val dm = resources.displayMetrics
-        val dp = dm.density
-        val orbBoxPx = (116 * dp).toInt()
-        val defaultX = (dm.widthPixels - orbBoxPx) / 2
-        val defaultY = (12 * dp).toInt()
-        val (px, py) = AuraStorage.loadOrbPosition(this, defaultX, defaultY)
-        savedOrbX = px.coerceIn(0, (dm.widthPixels - orbBoxPx).coerceAtLeast(0))
-        savedOrbY = py.coerceIn(0, (dm.heightPixels - orbBoxPx).coerceAtLeast(0))
-
+        // WINDOW B: Invisible Punch-Hole Camera Trigger & Expandable HUD
+        val dp = resources.displayMetrics.density
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -121,18 +110,24 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             addJavascriptInterface(OverlayJsBridge(), "AuraBridge")
             loadUrl("file:///android_asset/overlay.html")
         }
-
         hudParams = WindowManager.LayoutParams(
-            orbBoxPx,
-            orbBoxPx,
+            (68 * dp).toInt(),
+            (46 * dp).toInt(),
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = savedOrbX
-            y = savedOrbY
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0 // Sit directly over the top-center punch-hole camera!
+            }
         }
         windowManager.addView(hudWebView, hudParams)
     }
@@ -157,57 +152,54 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         mainHandler.post { try { hudWebView.evaluateJavascript(js, null) } catch (_: Exception) {} }
     }
 
-    private fun evalEffects(js: String) {
-        mainHandler.post { try { effectsWebView.evaluateJavascript(js, null) } catch (_: Exception) {} }
+    private fun setEffectsMode(mode: String) {
+        mainHandler.post {
+            effectsWebView.visibility = if (mode == "idle") View.GONE else View.VISIBLE
+            try { effectsWebView.evaluateJavascript("window.AuraEffects && window.AuraEffects.setMode(${JSONObject.quote(mode)});", null) } catch (_: Exception) {}
+        }
     }
 
     private fun updateOverlayBounds(expanded: Boolean, needsInput: Boolean) {
         mainHandler.post {
-            isExpanded = expanded
-            val dm = resources.displayMetrics
-            val dp = dm.density
-            val orbBoxPx = (116 * dp).toInt()
+            val dp = resources.displayMetrics.density
             if (expanded) {
                 hudParams.width = WindowManager.LayoutParams.MATCH_PARENT
-                hudParams.height = (380 * dp).toInt()
-                hudParams.x = 0
-                hudParams.y = savedOrbY.coerceAtMost((dm.heightPixels * 0.45f).toInt())
+                hudParams.height = (360 * dp).toInt()
             } else {
-                hudParams.width = orbBoxPx
-                hudParams.height = orbBoxPx
-                hudParams.x = savedOrbX
-                hudParams.y = savedOrbY
+                hudParams.width = (68 * dp).toInt()
+                hudParams.height = (46 * dp).toInt()
             }
             hudParams.flags = if (needsInput) {
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             } else {
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             }
             try {
                 windowManager.updateViewLayout(hudWebView, hudParams)
                 if (needsInput) {
                     hudWebView.isFocusable = true
                     hudWebView.isFocusableInTouchMode = true
-                    hudWebView.requestFocus()
                 }
             } catch (_: Exception) {}
         }
     }
 
     override fun onHudUpdate(running: Boolean, round: Int, maxRounds: Int, message: String, phase: String) {
-        val isThinking = running && (phase == "thinking" || phase == "verifying")
-        mainHandler.post {
-            effectsWebView.visibility = if (running) View.VISIBLE else View.GONE
-            val dm = resources.displayMetrics
-            val xRatio = if (isExpanded) 0.5 else ((savedOrbX + 58 * dm.density) / dm.widthPixels.coerceAtLeast(1)).toDouble()
-            val yRatio = ((savedOrbY + 58 * dm.density) / dm.heightPixels.coerceAtLeast(1)).toDouble()
-            evalEffects("window.AuraEffects && window.AuraEffects.setState($running, $isThinking, $xRatio, $yRatio);")
+        val effectMode = when {
+            !running -> "idle"
+            phase == "thinking" || phase == "verifying" -> "thinking"
+            else -> "acting"
         }
+        setEffectsMode(effectMode)
         evalHud("window.AuraUI && window.AuraUI.setRunning($running, $round, $maxRounds, ${JSONObject.quote(message)}, ${JSONObject.quote(phase)});")
     }
 
     override fun onResult(text: String, speak: Boolean) {
-        mainHandler.post { effectsWebView.visibility = View.GONE }
+        setEffectsMode("idle")
         evalHud("window.AuraUI && window.AuraUI.showResult(${JSONObject.quote(text)});")
         if (speak) tts?.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "aura_res")
     }
@@ -233,25 +225,46 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             speechRecognizer?.destroy()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { evalHud("window.AuraUI.setVoiceListening(true);") }
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        setEffectsMode("listening")
+                        evalHud("window.AuraUI.setVoiceListening(true);")
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { evalHud("window.AuraUI.setVoiceListening(false);") }
-                    override fun onError(error: Int) { evalHud("window.AuraUI.setVoiceListening(false);") }
+                    override fun onEndOfSpeech() {
+                        evalHud("window.AuraUI.setVoiceListening(false);")
+                    }
+                    override fun onError(error: Int) {
+                        setEffectsMode("idle")
+                        evalHud("window.AuraUI.setVoiceListening(false);")
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (text.isNotBlank()) evalHud("window.AuraUI.setVoicePartial(${JSONObject.quote(text)});")
+                    }
                     override fun onResults(results: Bundle?) {
                         val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        if (text.isBlank()) setEffectsMode("idle")
                         evalHud("window.AuraUI.setVoiceResult(${JSONObject.quote(text)});")
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             }
             speechRecognizer?.startListening(intent)
+        }
+    }
+
+    private fun stopNativeVoice() {
+        mainHandler.post {
+            try { speechRecognizer?.stopListening(); speechRecognizer?.cancel() } catch (_: Exception) {}
+            setEffectsMode("idle")
+            evalHud("window.AuraUI.setVoiceListening(false);")
         }
     }
 
@@ -262,29 +275,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         @JavascriptInterface fun resolveConfirm(allowed: Boolean) = engine.resolveConfirm(allowed)
         @JavascriptInterface fun resolveContinue(wantsMore: Boolean) = engine.resolveContinue(wantsMore)
         @JavascriptInterface fun startVoiceInput() = startNativeVoice()
+        @JavascriptInterface fun stopVoiceInput() = stopNativeVoice()
         @JavascriptInterface fun copyText(text: String) {
             val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cb.setPrimaryClip(ClipData.newPlainText("AURA", text))
             onToast("Antwort kopiert.", "success")
-        }
-        @JavascriptInterface fun onDragStart() {
-            mainHandler.post { dragStartX = savedOrbX; dragStartY = savedOrbY }
-        }
-        @JavascriptInterface fun onDragMove(dxCss: Float, dyCss: Float) {
-            mainHandler.post {
-                if (isExpanded) return@post
-                val dm = resources.displayMetrics
-                val dp = dm.density
-                val orbBoxPx = (116 * dp).toInt()
-                savedOrbX = (dragStartX + (dxCss * dp).toInt()).coerceIn(0, (dm.widthPixels - orbBoxPx).coerceAtLeast(0))
-                savedOrbY = (dragStartY + (dyCss * dp).toInt()).coerceIn(0, (dm.heightPixels - orbBoxPx).coerceAtLeast(0))
-                hudParams.x = savedOrbX
-                hudParams.y = savedOrbY
-                try { windowManager.updateViewLayout(hudWebView, hudParams) } catch (_: Exception) {}
-            }
-        }
-        @JavascriptInterface fun onDragEnd() {
-            mainHandler.post { AuraStorage.saveOrbPosition(this@AuraOverlayService, savedOrbX, savedOrbY) }
         }
     }
 
@@ -298,8 +293,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v0.8.0 aktiv")
-            .setContentText("Tippe auf den schwebenden Orb, um einen Auftrag zu starten.")
+            .setContentTitle("AURA v0.9.0 bereit")
+            .setContentText("Tippe auf die Frontkamera oben mittig, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)

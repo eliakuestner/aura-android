@@ -12,7 +12,7 @@ import java.util.Locale
 data class AuraConfig(
     val apiKey: String = "",
     val model: String = "gemini-3.5-flash-lite",
-    val maxRounds: Int = 10,
+    val maxRounds: Int = 12,
     val autoRouting: Boolean = true,
     val visionEnabled: Boolean = true,
     val ttsEnabled: Boolean = false,
@@ -35,8 +35,6 @@ object AuraStorage {
     private const val KEY_QUOTA_COUNTS = "aura_quota_counts"
     private const val KEY_MEMORY = "aura_session_memory"
     private const val KEY_APPS_CACHE = "aura_installed_apps"
-    private const val KEY_ORB_X = "aura_orb_x"
-    private const val KEY_ORB_Y = "aura_orb_y"
     private const val MEMORY_TTL_MS = 45L * 60L * 1000L
 
     val MODEL_DAILY_LIMITS = mapOf(
@@ -67,29 +65,15 @@ object AuraStorage {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun saveOrbPosition(ctx: Context, x: Int, y: Int) {
-        prefs(ctx).edit().putInt(KEY_ORB_X, x).putInt(KEY_ORB_Y, y).apply()
-    }
-
-    fun loadOrbPosition(ctx: Context, defaultX: Int, defaultY: Int): Pair<Int, Int> {
-        val p = prefs(ctx)
-        return Pair(p.getInt(KEY_ORB_X, defaultX), p.getInt(KEY_ORB_Y, defaultY))
-    }
-
     fun scanAndCacheInstalledApps(ctx: Context): List<String> {
         val pm = ctx.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
         val formatted = apps
-            .map {
-                val label = it.loadLabel(pm).toString().trim()
-                val pkg = it.activityInfo.packageName
-                "$label ($pkg)"
-            }
+            .map { "${it.loadLabel(pm).toString().trim()} (${it.activityInfo.packageName})" }
             .distinct()
             .sortedBy { it.lowercase() }
-        val arr = JSONArray(formatted)
-        prefs(ctx).edit().putString(KEY_APPS_CACHE, arr.toString()).apply()
+        prefs(ctx).edit().putString(KEY_APPS_CACHE, JSONArray(formatted).toString()).apply()
         return formatted
     }
 
@@ -101,9 +85,7 @@ object AuraStorage {
             val list = mutableListOf<String>()
             for (i in 0 until arr.length()) list.add(arr.optString(i))
             if (list.isEmpty()) scanAndCacheInstalledApps(ctx) else list
-        } catch (_: Exception) {
-            scanAndCacheInstalledApps(ctx)
-        }
+        } catch (_: Exception) { scanAndCacheInstalledApps(ctx) }
     }
 
     fun loadConfig(ctx: Context): AuraConfig {
@@ -113,7 +95,7 @@ object AuraStorage {
             AuraConfig(
                 apiKey = j.optString("apiKey", ""),
                 model = j.optString("model", "gemini-3.5-flash-lite"),
-                maxRounds = j.optInt("maxRounds", 10).coerceIn(3, 25),
+                maxRounds = j.optInt("maxRounds", 12).coerceIn(3, 25),
                 autoRouting = j.optBoolean("autoRouting", true),
                 visionEnabled = j.optBoolean("visionEnabled", true),
                 ttsEnabled = j.optBoolean("ttsEnabled", false),
@@ -128,13 +110,9 @@ object AuraStorage {
     }
 
     fun configToJson(cfg: AuraConfig): String = JSONObject().apply {
-        put("apiKey", cfg.apiKey)
-        put("model", cfg.model)
-        put("maxRounds", cfg.maxRounds)
-        put("autoRouting", cfg.autoRouting)
-        put("visionEnabled", cfg.visionEnabled)
-        put("ttsEnabled", cfg.ttsEnabled)
-        put("safetyGuard", cfg.safetyGuard)
+        put("apiKey", cfg.apiKey); put("model", cfg.model); put("maxRounds", cfg.maxRounds)
+        put("autoRouting", cfg.autoRouting); put("visionEnabled", cfg.visionEnabled)
+        put("ttsEnabled", cfg.ttsEnabled); put("safetyGuard", cfg.safetyGuard)
         put("userKnowledge", cfg.userKnowledge)
     }.toString()
 
@@ -143,7 +121,7 @@ object AuraStorage {
         return AuraConfig(
             apiKey = j.optString("apiKey", "").trim(),
             model = j.optString("model", "gemini-3.5-flash-lite"),
-            maxRounds = j.optInt("maxRounds", 10).coerceIn(3, 25),
+            maxRounds = j.optInt("maxRounds", 12).coerceIn(3, 25),
             autoRouting = j.optBoolean("autoRouting", true),
             visionEnabled = j.optBoolean("visionEnabled", true),
             ttsEnabled = j.optBoolean("ttsEnabled", false),
@@ -187,7 +165,7 @@ object AuraStorage {
             if (phase == "escalate" && underLimit("gemini-4-hydrogen") && getRecentRpm("gemini-4-hydrogen") < 4) {
                 return "gemini-4-hydrogen"
             }
-            val candidates = FAST_POOL.filter { underLimit(it) && getRecentRpm(it) < 12 }.sortedBy { getRecentRpm(it) }
+            val candidates = FAST_POOL.filter { underLimit(it) && getRecentRpm(it) < 10 }.sortedBy { getRecentRpm(it) }
             if (candidates.isNotEmpty()) {
                 if (candidates.size > 1 && getRecentRpm(candidates[0]) == getRecentRpm(candidates[1])) {
                     val picked = candidates[fastPoolCursor % candidates.size]

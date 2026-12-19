@@ -29,7 +29,7 @@ class AuraAgentEngine(
     private var continueDeferred: CompletableDeferred<Boolean>? = null
 
     private val sensitiveRe = Regex(
-        "\\b(senden|absenden|löschen|delete|remove|kaufen|buy|bestellen|order|bezahlen|pay|teilen|share|anrufen|call)\\b",
+        "\\b(löschen|delete|remove|kaufen|buy|bestellen|order|bezahlen|pay|anrufen|call)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -52,8 +52,8 @@ class AuraAgentEngine(
         confirmDeferred?.complete(false); confirmDeferred = null
         continueDeferred?.complete(false); continueDeferred = null
         if (!silent) {
-            uiCallback.onHudUpdate(false, 0, 10, "", "idle")
-            uiCallback.onToast("Durch Nutzer gestoppt.", "info")
+            uiCallback.onHudUpdate(false, 0, 12, "", "idle")
+            uiCallback.onToast("Gestoppt.", "info")
         }
     }
 
@@ -77,6 +77,7 @@ class AuraAgentEngine(
 
     private suspend fun runLoop(goal: String, cfg: AuraConfig) {
         val plan = mutableListOf<String>()
+        val successCriteria = mutableListOf<String>()
         val notes = mutableListOf<String>()
         val history = mutableListOf<String>()
         var round = 0
@@ -86,13 +87,15 @@ class AuraAgentEngine(
         var lastActionSig = ""
         var repeatCount = 0
         var prevSnapshot: ScreenSnapshot? = null
+        var needAppList = true
+        var lastApiCallTs = 0L
 
         try {
             resolveFastPath(goal)?.let { (url, reason) ->
                 val a11y = AuraAccessibilityService.instance
                 if (a11y != null && a11y.openUrlFastPath(url)) {
                     history.add("FAST_PATH -> $url")
-                    uiCallback.onHudUpdate(true, 1, maxRounds, reason, "thinking")
+                    uiCallback.onHudUpdate(true, 1, maxRounds, reason, "acting")
                     delay(1400)
                 }
             }
@@ -112,12 +115,21 @@ class AuraAgentEngine(
                     maxRounds += 10
                 }
 
+                // Proactive pacing: at least 1.1s between API calls to avoid 429 bursts
+                val elapsed = System.currentTimeMillis() - lastApiCallTs
+                if (lastApiCallTs > 0 && elapsed < 1100L) delay(1100L - elapsed)
+
                 val a11y = AuraAccessibilityService.instance
                     ?: throw RuntimeException("Bedienungshilfe wurde getrennt.")
 
-                uiCallback.onHudUpdate(true, round, maxRounds, "Ich schaue mir deinen Bildschirm an...", "thinking")
-                val screenshot = if (cfg.visionEnabled) a11y.takeVisionScreenshotBase64() else null
-                val snapshot = a11y.captureScreenSnapshot(screenshot, round)
+                uiCallback.onHudUpdate(true, round, maxRounds, "Ich überlege den nächsten Schritt...", "thinking")
+
+                val rawSnap = a11y.captureScreenSnapshot(null, round)
+                // Smart Vision: only take screenshot on Round 1, Escalation, Verification, or sparse UI (< 6 elements)
+                val shouldTakeVision = cfg.visionEnabled && (round == 1 || escalateNext || verifiedOnce || rawSnap.elements.size < 6)
+                val snapshot = if (shouldTakeVision) {
+                    rawSnap.copy(screenshotBase64 = a11y.takeVisionScreenshotBase64())
+                } else rawSnap
 
                 val phase = when {
                     escalateNext -> "escalate"
@@ -126,21 +138,30 @@ class AuraAgentEngine(
                     else -> "acting"
                 }
                 escalateNext = false
+                lastApiCallTs = System.currentTimeMillis()
 
                 val response = GeminiClient.requestNextStep(
-                    ctx = context, cfg = cfg, goal = goal, snapshot = snapshot,
-                    prevSnapshot = prevSnapshot, plan = plan, notes = notes, history = history, phase = phase
+                    ctx = context, cfg = cfg, goal = goal, round = round,
+                    includeAppList = needAppList, snapshot = snapshot,
+                    prevSnapshot = prevSnapshot, plan = plan, successCriteria = successCriteria,
+                    notes = notes, history = history, phase = phase
                 ) { status -> uiCallback.onHudUpdate(true, round, maxRounds, status, "thinking") }
 
+                needAppList = false
                 prevSnapshot = snapshot
                 if (plan.isEmpty() && response.plan.isNotEmpty()) plan.addAll(response.plan.take(6))
+                if (successCriteria.isEmpty() && response.successCriteria.isNotEmpty()) {
+                    successCriteria.addAll(response.successCriteria.take(5))
+                }
                 if (response.saveNote.isNotBlank()) notes.add(response.saveNote.take(600))
+
                 uiCallback.onHudUpdate(true, round, maxRounds, response.thought, "acting")
 
                 if (response.done) {
-                    if (!verifiedOnce && round < maxRounds) {
+                    // Strict Completion Audit: if criteria exist and we haven't audited yet, force 1 honest check
+                    if (!verifiedOnce && round < maxRounds && successCriteria.isNotEmpty()) {
                         verifiedOnce = true
-                        history.add("VERIFIZIERUNGS-CHECK: Prüfe kritisch anhand des Bildschirms, ob das Ziel wirklich vollständig erfüllt ist.")
+                        history.add("STRENGER ABSCHLUSS-CHECK: Prüfe JEDES Kriterium aus ERFOLGSKRITERIEN am aktuellen Bildschirm! Wurde die Nachricht wirklich gesendet (Senden-Button gedrückt)? Hat die Playlist einen Namen & Lieder? Wenn noch etwas fehlt, setze done:false und führe die fehlenden Schritte jetzt aus!")
                         delay(450)
                         continue
                     }
@@ -213,14 +234,15 @@ class AuraAgentEngine(
                         "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); history.add("recents") }
                         "open_app" -> {
                             val ok = a11y.openAppByName(act.text)
+                            if (!ok) needAppList = true
                             history.add("open_app \"${act.text}\" -> ${if (ok) "ok" else "nicht gefunden"}")
                             delay(1000)
                         }
                         "wait" -> { delay(1200); history.add("wait") }
                     }
-                    delay(380)
+                    delay(360)
                 }
-                delay(300)
+                delay(280)
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return

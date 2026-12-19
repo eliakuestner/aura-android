@@ -110,7 +110,7 @@ class AuraAccessibilityService : AccessibilityService() {
         }
 
         traverse(root, 0)
-        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(2000), elements, screenshotBase64)
+        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64)
     }
 
     suspend fun takeVisionScreenshotBase64(): String? {
@@ -125,12 +125,12 @@ class AuraAccessibilityService : AccessibilityService() {
                             if (hwBitmap == null) { cont.resume(null); return }
                             val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                             hwBitmap.recycle()
-                            val targetW = 540
+                            val targetW = 480
                             val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
                             val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
                             if (scaled !== soft) soft.recycle()
                             val baos = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
                             scaled.recycle()
                             cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
                         } catch (_: Exception) { cont.resume(null) }
@@ -199,13 +199,11 @@ class AuraAccessibilityService : AccessibilityService() {
     fun openAppByName(query: String): Boolean {
         val q = query.trim().lowercase()
         val pm = packageManager
-        // 1. Direct package match
         pm.getLaunchIntentForPackage(query.trim())?.let { intent ->
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
             return true
         }
-        // 2. Exact label match first, then substring match
         val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
         val exact = apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase() == q }
@@ -214,7 +212,6 @@ class AuraAccessibilityService : AccessibilityService() {
             val pkg = it.activityInfo.packageName.lowercase()
             label.contains(q) || pkg.contains(q)
         } ?: return false
-
         val launch = pm.getLaunchIntentForPackage(fuzzy.activityInfo.packageName) ?: return false
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(launch)

@@ -10,43 +10,39 @@
       margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden;
       background: transparent !important; pointer-events: none;
     }
+    /* Edge glow adapts smoothly between listening (green), thinking (purple), acting (blue) */
     .edge-glow {
       position: fixed; inset: 0; opacity: 0; pointer-events: none;
-      transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.55s ease;
+    }
+    body.state-listening .edge-glow {
+      opacity: 1;
+      box-shadow:
+        inset 0 0 22px rgba(167, 243, 208, 0.65),
+        inset 0 0 68px rgba(52, 211, 153, 0.48),
+        inset 0 0 135px rgba(16, 185, 129, 0.28);
+      animation: edgeBreathe 2.2s ease-in-out infinite;
+    }
+    body.state-thinking .edge-glow {
+      opacity: 1;
+      box-shadow:
+        inset 0 0 24px rgba(221, 214, 254, 0.68),
+        inset 0 0 72px rgba(167, 139, 250, 0.52),
+        inset 0 0 145px rgba(124, 58, 237, 0.30);
+      animation: edgeBreathe 2.0s ease-in-out infinite;
+    }
+    body.state-acting .edge-glow {
+      opacity: 1;
       box-shadow:
         inset 0 0 22px rgba(186, 230, 253, 0.65),
-        inset 0 0 64px rgba(56, 189, 248, 0.48),
-        inset 0 0 130px rgba(14, 165, 233, 0.28),
-        inset 0 0 190px rgba(129, 140, 248, 0.18);
-      animation: edgeBreathe 2.8s ease-in-out infinite;
+        inset 0 0 68px rgba(56, 189, 248, 0.48),
+        inset 0 0 135px rgba(14, 165, 233, 0.28);
+      animation: edgeBreathe 2.6s ease-in-out infinite;
     }
-    .edge-glow::before {
-      content: ""; position: absolute; inset: 0;
-      background:
-        radial-gradient(ellipse 75% 14% at 50% 0%, rgba(125, 211, 252, 0.36), transparent 72%),
-        radial-gradient(ellipse 75% 14% at 50% 100%, rgba(56, 189, 248, 0.30), transparent 72%),
-        radial-gradient(ellipse 14% 72% at 0% 50%, rgba(56, 189, 248, 0.28), transparent 72%),
-        radial-gradient(ellipse 14% 72% at 100% 50%, rgba(167, 139, 250, 0.26), transparent 72%);
-      animation: edgeWash 4.0s ease-in-out infinite alternate;
-    }
-    body.running .edge-glow { opacity: 1; }
     @keyframes edgeBreathe {
-      0%, 100% {
-        box-shadow:
-          inset 0 0 18px rgba(186, 230, 253, 0.50),
-          inset 0 0 54px rgba(56, 189, 248, 0.36),
-          inset 0 0 115px rgba(14, 165, 233, 0.22),
-          inset 0 0 175px rgba(129, 140, 248, 0.14);
-      }
-      50% {
-        box-shadow:
-          inset 0 0 28px rgba(224, 242, 254, 0.78),
-          inset 0 0 80px rgba(56, 189, 248, 0.56),
-          inset 0 0 155px rgba(56, 189, 248, 0.32),
-          inset 0 0 220px rgba(167, 139, 250, 0.24);
-      }
+      0%, 100% { filter: brightness(0.92); }
+      50% { filter: brightness(1.18); }
     }
-    @keyframes edgeWash { 0% { opacity: 0.72; } 100% { opacity: 1; } }
     #morphCanvas {
       position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none;
     }
@@ -58,9 +54,12 @@
   <script>
     const canvas = document.getElementById("morphCanvas");
     const ctx = canvas.getContext("2d");
-    let running = false, thinking = false;
-    let morphTime = 0, morphOpacity = 0, rafId = null;
-    let originXRatio = 0.5, originYRatio = 0.06;
+    let mode = "idle"; // idle | listening | thinking | acting
+    let morphTime = 0, masterOpacity = 0, rafId = null;
+
+    // Smoothly interpolated hue: listening=152 (green), thinking=268 (purple), acting=202 (blue)
+    let currentHue = 202;
+    const MODE_HUES = { idle: 202, listening: 152, thinking: 268, acting: 202 };
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -73,97 +72,96 @@
 
     function renderLoop() {
       const w = window.innerWidth, h = window.innerHeight;
-      const target = thinking ? 1 : 0;
-      morphOpacity += (target - morphOpacity) * (thinking ? 0.06 : 0.04);
+      const active = mode !== "idle";
+      masterOpacity += ((active ? 1 : 0) - masterOpacity) * (active ? 0.08 : 0.05);
+
+      const targetHue = MODE_HUES[mode] || 202;
+      currentHue += (targetHue - currentHue) * 0.08;
+
       ctx.clearRect(0, 0, w, h);
 
-      if (!thinking && morphOpacity < 0.01) {
-        morphOpacity = 0;
+      if (!active && masterOpacity < 0.01) {
+        masterOpacity = 0;
         rafId = null;
         return;
       }
 
-      const alpha = morphOpacity;
-      morphTime += 0.030;
+      const alpha = masterOpacity;
+      morphTime += (mode === "thinking" ? 0.036 : 0.026);
       const t = morphTime;
-      const ox = w * originXRatio;
-      const oy = h * originYRatio;
-      const maxR = Math.hypot(Math.max(ox, w - ox), Math.max(oy, h - oy));
+      const ox = w * 0.5;
+      const oy = 0; // Emerges directly from the top punch-hole camera!
 
-      // 1. Expanding organic wobbly caustic wave rings
+      // 1. Organic Aurora Curtain emerging from the top punch-hole camera
       ctx.save();
-      for (let i = 0; i < 3; i++) {
-        const progress = ((t * 0.24 + i / 3) % 1);
-        const baseR = progress * maxR * 1.1;
-        const env = Math.sin(progress * Math.PI);
-        const fillA = env * 0.14 * alpha;
-        const strokeA = env * 0.28 * alpha;
+      const curtainH = (mode === "thinking" ? 190 : 155) * alpha;
+      const gTop = ctx.createRadialGradient(ox + Math.sin(t * 1.1) * 28, -10, 12, ox, 20, w * 0.72);
+      gTop.addColorStop(0, `hsla(${Math.round(currentHue - 12)}, 96%, 82%, ${(0.72 * alpha).toFixed(3)})`);
+      gTop.addColorStop(0.42, `hsla(${Math.round(currentHue)}, 92%, 60%, ${(0.42 * alpha).toFixed(3)})`);
+      gTop.addColorStop(0.75, `hsla(${Math.round(currentHue + 22)}, 88%, 54%, ${(0.14 * alpha).toFixed(3)})`);
+      gTop.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gTop;
+      ctx.fillRect(0, 0, w, curtainH + 120);
 
-        const band = 120 + env * 50;
-        const g = ctx.createRadialGradient(ox, oy, Math.max(0, baseR - band), ox, oy, baseR + band);
-        g.addColorStop(0, "rgba(125,211,252,0)");
-        g.addColorStop(0.48, `rgba(125,211,252,${fillA.toFixed(4)})`);
-        g.addColorStop(0.65, `rgba(196,181,253,${(fillA * 0.72).toFixed(4)})`);
-        g.addColorStop(1, "rgba(186,230,253,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
-
+      // Organic flowing plasma waves at the top edge
+      for (let i = 0; i < 2; i++) {
         ctx.beginPath();
-        const segs = 48;
+        ctx.moveTo(0, 0);
+        const segs = 28;
         for (let s = 0; s <= segs; s++) {
-          const ang = (s / segs) * Math.PI * 2;
-          const wobble = Math.sin(ang * 3 + t * 1.4 + i * 2.1) * 24 + Math.cos(ang * 5 - t * 1.9 + i) * 14;
-          const r = Math.max(0, baseR + wobble * env);
-          const x = ox + Math.cos(ang) * r, y = oy + Math.sin(ang) * r;
-          if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          const x = (s / segs) * w;
+          const distCenter = Math.abs((s / segs) - 0.5) * 2;
+          const arch = Math.cos(distCenter * Math.PI * 0.5);
+          const wave = Math.sin(s * 0.45 + t * (1.8 + i * 0.6) + i * 2) * 16 +
+                       Math.cos(s * 0.8 - t * 1.4) * 9;
+          const y = Math.max(4, (44 + i * 22 + wave) * arch * alpha);
+          ctx.lineTo(x, y);
         }
+        ctx.lineTo(w, 0);
         ctx.closePath();
-        ctx.strokeStyle = `rgba(224,242,254,${strokeA.toFixed(4)})`;
-        ctx.lineWidth = 14 * env + 3;
-        ctx.filter = "blur(8px)";
-        ctx.stroke();
+        ctx.filter = "blur(14px)";
+        ctx.fillStyle = `hsla(${Math.round(currentHue + (i === 0 ? -8 : 18))}, 95%, 72%, ${(0.36 * alpha).toFixed(3)})`;
+        ctx.fill();
       }
       ctx.restore();
 
-      // 2. Organic 3D undulating shimmer field
-      const spacing = 36;
-      const cols = Math.ceil(w / spacing) + 1;
-      const rows = Math.ceil(h / spacing) + 1;
-      for (let r = 0; r < rows; r++) {
-        const by = r * spacing;
-        for (let c = 0; c < cols; c++) {
-          const bx = c * spacing;
-          const dx = bx - ox, dy = by - oy;
-          const dist = Math.hypot(dx, dy) || 1;
-          const ang = Math.atan2(dy, dx);
-          const radialWarp = dist + Math.sin(ang * 3 + t * 1.2) * 32 + Math.cos(ang * 2 - t * 0.9) * 20;
-          const w1 = Math.sin(radialWarp * 0.015 - t * 2.5);
-          const w2 = Math.cos(bx * 0.010 + Math.sin(by * 0.009 + t * 1.1) * 1.7 - t * 1.4);
-          const height = w1 * 0.65 + w2 * 0.35;
-          const crest = Math.max(0, height);
-          if (crest < 0.12) continue;
-
-          const px = bx + (dx / dist) * (height * 11) - (dy / dist) * (w2 * 5);
-          const py = by + (dy / dist) * (height * 11) + (dx / dist) * (w2 * 5);
-          const rad = 0.9 + Math.pow(crest, 1.2) * 2.0;
-          const dotA = Math.pow(crest, 1.15) * 0.44 * alpha;
-          const hue = Math.round(198 + w2 * 26);
-          ctx.fillStyle = `hsla(${hue}, 96%, 88%, ${dotA.toFixed(3)})`;
-          ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+      // 2. Expanding organic caustic rings & shimmer field while thinking or listening
+      if (mode === "thinking" || mode === "listening") {
+        const maxR = Math.hypot(w * 0.5, h);
+        ctx.save();
+        for (let i = 0; i < 2; i++) {
+          const progress = ((t * 0.22 + i / 2) % 1);
+          const baseR = progress * maxR * 1.05;
+          const env = Math.sin(progress * Math.PI);
+          const strokeA = env * (mode === "thinking" ? 0.24 : 0.16) * alpha;
+          ctx.beginPath();
+          const segs = 40;
+          for (let s = 0; s <= segs; s++) {
+            const ang = (s / segs) * Math.PI; // Semi-circle flowing downwards from top camera
+            const wobble = Math.sin(ang * 4 + t * 1.5 + i * 2) * 22 + Math.cos(ang * 6 - t * 1.8) * 12;
+            const r = Math.max(0, baseR + wobble * env);
+            const x = ox + Math.cos(ang) * r;
+            const y = oy + Math.sin(ang) * r;
+            if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = `hsla(${Math.round(currentHue)}, 95%, 82%, ${strokeA.toFixed(4)})`;
+          ctx.lineWidth = 14 * env + 3;
+          ctx.filter = "blur(9px)";
+          ctx.stroke();
         }
+        ctx.restore();
       }
 
       rafId = requestAnimationFrame(renderLoop);
     }
 
     window.AuraEffects = {
-      setState(isRunning, isThinking, xRatio, yRatio) {
-        running = !!isRunning;
-        thinking = running && !!isThinking;
-        if (typeof xRatio === "number") originXRatio = xRatio;
-        if (typeof yRatio === "number") originYRatio = yRatio;
-        document.body.classList.toggle("running", running);
-        if (thinking && !rafId) rafId = requestAnimationFrame(renderLoop);
+      setMode(newMode) {
+        mode = newMode || "idle";
+        document.body.className = mode !== "idle" ? `state-${mode}` : "";
+        if (mode !== "idle" && !rafId) {
+          rafId = requestAnimationFrame(renderLoop);
+        }
       }
     };
   </script>

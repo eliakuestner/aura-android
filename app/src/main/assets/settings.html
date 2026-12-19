@@ -51,6 +51,11 @@
     }
     .hero-btn:active { transform: scale(0.97); border-radius: 18px; }
     .hero-btn.running { background: var(--md-err-bg); color: var(--md-err-fg); border: 1px solid rgba(252,165,165,0.28); box-shadow: none; }
+    .hint-banner {
+      padding: 12px 16px; border-radius: 18px; background: var(--md-surface-high);
+      font-size: 12.5px; line-height: 1.45; color: var(--md-text-muted);
+    }
+    .hint-banner b { color: var(--md-text); }
 
     .m3-card { padding: 18px; border-radius: 28px; background: var(--md-surface); display: flex; flex-direction: column; gap: 15px; }
     .card-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--md-primary); }
@@ -76,7 +81,7 @@
       color: var(--md-text); font-size: 14px; font-family: inherit; outline: none;
     }
     input[type="password"], input[type="number"], select { height: 48px; padding: 0 15px; }
-    textarea { min-height: 86px; resize: vertical; line-height: 1.45; }
+    textarea { min-height: 92px; resize: vertical; line-height: 1.45; }
     input:focus, select:focus, textarea:focus { border-color: var(--md-primary); }
 
     .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -114,19 +119,23 @@
         <div class="brand-orb"></div>
         <div>
           <h1>AURA</h1>
-          <span class="chip-ver">v0.8.0 · Material You 3</span>
+          <span class="chip-ver">v0.9.0 · Punch-Hole Edition</span>
         </div>
       </div>
     </header>
 
-    <button id="btn-toggle-overlay" class="hero-btn" type="button">AURA Overlay starten</button>
+    <button id="btn-toggle-overlay" class="hero-btn" type="button">AURA aktivieren</button>
+
+    <div class="hint-banner">
+      <b>So startest du AURA:</b> Tippe einfach oben in der Mitte auf deine <b>Frontkamera</b> – AURA gleitet grün leuchtend herunter und hört dir sofort zu (Grün = Zuhören · Lila = Denken · Blau = Handeln).
+    </div>
 
     <section class="m3-card">
       <span class="card-title">Berechtigungen</span>
       <div class="perm-row">
         <div class="perm-info">
           <span class="perm-title">Über Apps einblenden</span>
-          <span class="perm-sub">Vollbild-Glow & verschiebbarer Orb</span>
+          <span class="perm-sub">Kamera-Trigger & Vollbild-Glow</span>
         </div>
         <button id="perm-overlay" class="tonal-pill" type="button">Aktivieren</button>
       </div>
@@ -150,7 +159,7 @@
       </div>
       <label class="field">
         <span class="label">Mein Profil & Standard-Infos (für AURA)</span>
-        <textarea id="cfg-knowledge" placeholder="z.B. Musik immer über YouTube Music abspielen, Lieblingsband: Toto, Wohnort: Waldenburg..."></textarea>
+        <textarea id="cfg-knowledge" placeholder="Standard-Apps, Accounts, Vorlieben..."></textarea>
       </label>
     </section>
 
@@ -171,25 +180,25 @@
         </label>
         <label class="field small">
           <span class="label">Max. Runden</span>
-          <input id="cfg-maxrounds" type="number" min="3" max="25" value="10">
+          <input id="cfg-maxrounds" type="number" min="3" max="25" value="12">
         </label>
       </div>
     </section>
 
     <section class="m3-card">
-      <span class="card-title">Steuerung & Intelligenz</span>
+      <span class="card-title">Steuerung & Sparsamkeit</span>
       <label class="switch-row">
         <div class="switch-label">
           <span class="switch-title">Dual-Pool Auto-Routing</span>
-          <span class="switch-sub">Rotiert 3.5-Lite + 3.1-Lite (30 RPM)</span>
+          <span class="switch-sub">Rotiert 3.5-Lite + 3.1-Lite + Gemma Fallback</span>
         </div>
         <input id="cfg-autoroute" type="checkbox" checked>
         <span class="m3-switch"></span>
       </label>
       <label class="switch-row">
         <div class="switch-label">
-          <span class="switch-title">Vision-Screenshots</span>
-          <span class="switch-sub">Sendet kompakten Screen-Snapshot mit</span>
+          <span class="switch-title">Smarte Vision-Screenshots</span>
+          <span class="switch-sub">Nur bei Bedarf (spart massiv API-Kontingent)</span>
         </div>
         <input id="cfg-vision" type="checkbox" checked>
         <span class="m3-switch"></span>
@@ -254,7 +263,7 @@
       return {
         apiKey: $("#cfg-apikey").value.trim(),
         model: $("#cfg-model").value,
-        maxRounds: Math.max(3, Math.min(25, Number($("#cfg-maxrounds").value) || 10)),
+        maxRounds: Math.max(3, Math.min(25, Number($("#cfg-maxrounds").value) || 12)),
         autoRouting: $("#cfg-autoroute").checked,
         visionEnabled: $("#cfg-vision").checked,
         ttsEnabled: $("#cfg-tts").checked,
@@ -269,7 +278,7 @@
       const cfg = JSON.parse(window.SettingsBridge.getConfigJson());
       $("#cfg-apikey").value = cfg.apiKey || "";
       $("#cfg-model").value = cfg.model || "gemini-3.5-flash-lite";
-      $("#cfg-maxrounds").value = cfg.maxRounds || 10;
+      $("#cfg-maxrounds").value = cfg.maxRounds || 12;
       $("#cfg-autoroute").checked = cfg.autoRouting !== false;
       $("#cfg-vision").checked = cfg.visionEnabled !== false;
       $("#cfg-tts").checked = cfg.ttsEnabled === true;
@@ -285,7 +294,7 @@
       pA11y.textContent = st.hasAccessibility ? "Aktiv ✓" : "Aktivieren";
       pA11y.classList.toggle("ok", !!st.hasAccessibility);
 
-      btnOverlay.textContent = st.overlayRunning ? "AURA Overlay beenden" : "AURA Overlay starten";
+      btnOverlay.textContent = st.overlayRunning ? "AURA deaktivieren" : "AURA aktivieren";
       btnOverlay.classList.toggle("running", !!st.overlayRunning);
 
       $("#apps-count-title").textContent = `${st.installedAppsCount || 0} Apps erkannt`;

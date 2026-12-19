@@ -27,7 +27,6 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Ensure installed apps inventory is cached on first launch
         AuraStorage.getInstalledApps(this)
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true

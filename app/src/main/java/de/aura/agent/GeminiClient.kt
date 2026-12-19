@@ -27,6 +27,7 @@ data class AgentAction(
 
 data class AgentPlanResponse(
     val plan: List<String>,
+    val successCriteria: List<String>,
     val saveNote: String,
     val entities: List<String>,
     val thought: String,
@@ -46,25 +47,30 @@ object GeminiClient {
         .build()
 
     private val SYSTEM_INSTRUCTION = """
-Du bist AURA v0.8.0, ein eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
-Du kennst ALLE installierten Apps des Nutzers (Liste unten), sein persönliches Profil/Wissen, die aktuelle UI-Struktur (mit IDs & {BLOCKED}-Flags) und optional einen Screenshot.
+Du bist AURA v0.9.0, ein gründlicher, eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
 
-WICHTIGSTE REGEL — APPS DIREKT STARTEN:
-1. Prüfe als ALLERERSTES die Liste "INSTALLIERTE APPS AUF DIESEM HANDY"!
-2. Wenn der Auftrag eine bestimmte App braucht (z. B. YouTube Music, Spotify, WhatsApp, Nuki, Galerie, Einstellungen), starte sie in Schritt 1 SOFORT direkt per {"action":"open_app","text":"exakter Paketname oder App-Name"} (z. B. "com.google.android.apps.youtube.music")!
-3. Suche NIEMALS durch Wischen auf dem Homescreen nach einer App, die bereits in der App-Liste steht!
+OBERSTE REGEL — AUFGABEN IMMER KOMPLETT ZU ENDE FÜHREN:
+1. Definiere in Runde 1 in "success_criteria" glasklare, auf dem Bildschirm überprüfbare Endbedingungen für das Gesamtziel!
+   - Beispiel Playlist: ["Playlist hat einen Namen bekommen und wurde erstellt", "Mindestens die gewünschten Lieder wurden hinzugefügt"]
+   - Beispiel WhatsApp/Nachricht: ["Text wurde in das Chat-Feld eingetippt", "Senden-Button wurde tatsächlich angetippt und Nachricht ist abgesendet"]
+2. Setze "done": true ERST DANN, wenn ALLE Punkte aus "success_criteria" anhand des AKTUELLEN BILDSCHIRMS nachweislich erfüllt sind!
+   - Ein offener "Neue Playlist"-Dialog ist NIEMALS fertig!
+   - Eine eingetippte WhatsApp-Nachricht, bei der noch ein "Senden"-Button sichtbar ist, ist NIEMALS abgeschickt! "type" tippt nur Text ein — du MUSST danach den Senden-Button per "tap" drücken!
+   - Behaupte NIEMALS, etwas sei erledigt oder abgeschickt, wenn es nicht im Verlauf/Bildschirm sichtbar bestätigt ist.
 
-WEITERE REGELN:
-- Schreibe in "thought" immer genau EINEN klaren Satz auf Deutsch, was du gerade siehst/denkst und welchen Schritt du jetzt machst.
-- Tippe NIEMALS auf Elemente mit {BLOCKED} — diese hatten im letzten Versuch keine Wirkung!
-- Bündle bis zu 5 Aktionen auf demselben Screen in "actions". Sobald eine Aktion die App/den Screen wechselt, beende die Liste nach dieser Aktion.
-- Prüfe vor "done": true kritisch, ob das Ziel wirklich vollständig erledigt ist.
+APPS DIREKT STARTEN:
+- Wenn dir die Liste der installierten Apps vorliegt, starte die passende App SOFORT per {"action":"open_app","text":"Paketname"} (beachte das persönliche Profil, z. B. YouTube Music / Vanced!). Suche niemals auf dem Homescreen.
 
-Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
+SPAREN VON API-RUNDEN:
+- Bündle bis zu 5 logische Aktionen auf demselben Screen in "actions" (z. B. Eingabefeld tippen -> Senden-Button tippen in EINER Runde!).
+- Tippe NIEMALS auf Elemente mit {BLOCKED}.
+
+Antworte AUSSCHLIESSLICH mit gültigem JSON:
 {
   "plan": ["Schritt 1", "Schritt 2"],
+  "success_criteria": ["Konkrete Endbedingung 1", "Konkrete Endbedingung 2"],
   "save_note": "Optional: Wichtige Infos merken",
-  "entities": ["Optional bei done: Namen/Orte/Apps für Folgefragen"],
+  "entities": ["Optional bei done: Namen/Orte/Apps"],
   "thought": "Genau 1 klarer Satz auf Deutsch über deinen nächsten Schritt.",
   "actions": [
     {
@@ -74,14 +80,14 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
       "y": 0.5,
       "x2": 0.5,
       "y2": 0.2,
-      "text": "Text zum Tippen oder Paketname/App-Name für open_app",
+      "text": "Text zum Tippen oder Paketname für open_app",
       "direction": "down" | "up" | "left" | "right",
       "submit": false
     }
   ],
   "done": false,
   "fail": false,
-  "summary": "Hilfreiche Abschlussantwort auf Deutsch (nur wenn done oder fail true ist)"
+  "summary": "Ehrliche Abschlussantwort auf Deutsch (nur wenn done oder fail true ist)"
 }
 """.trimIndent()
 
@@ -129,25 +135,39 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
         ctx: Context,
         cfg: AuraConfig,
         goal: String,
+        round: Int,
+        includeAppList: Boolean,
         snapshot: ScreenSnapshot,
         prevSnapshot: ScreenSnapshot?,
         plan: List<String>,
+        successCriteria: List<String>,
         notes: List<String>,
         history: List<String>,
         phase: String,
         onStatus: (String) -> Unit
     ): AgentPlanResponse = withContext(Dispatchers.IO) {
-        val installedApps = AuraStorage.getInstalledApps(ctx).joinToString(", ").take(3200)
-        val knowledgeText = cfg.userKnowledge.ifBlank { "(Kein persönliches Profil hinterlegt)" }
+        // Save tokens/quota: only send full installedApps list on Round 1 or when explicitly needed
+        val appsBlock = if (includeAppList) {
+            "\nINSTALLIERTE APPS (für open_app):\n${AuraStorage.getInstalledApps(ctx).joinToString(", ").take(2800)}\n"
+        } else ""
+
+        val knowledgeBlock = if (cfg.userKnowledge.isNotBlank()) {
+            "\nNUTZER-PROFIL:\n${cfg.userKnowledge.take(600)}\n"
+        } else ""
+
         val mem = AuraStorage.getSessionMemory(ctx)
-        val memText = if (mem.isEmpty()) "(Keine vorherigen Aufträge)" else mem.mapIndexed { i, m ->
-            "${i + 1}. Auftrag: \"${m.goal}\" -> \"${m.summary}\"" +
-                if (m.entities.isNotEmpty()) " [Entitäten: ${m.entities.joinToString(", ")}]" else ""
-        }.joinToString("\n")
+        val memBlock = if (mem.isNotEmpty() && round == 1) {
+            "\nSESSION-GEDÄCHTNIS:\n" + mem.mapIndexed { i, m ->
+                "${i + 1}. \"${m.goal}\" -> \"${m.summary}\""
+            }.joinToString("\n") + "\n"
+        } else ""
+
+        val criteriaText = if (successCriteria.isEmpty()) "(Bitte jetzt in 'success_criteria' definieren!)"
+        else successCriteria.mapIndexed { i, c -> "[ ] ${i + 1}. $c" }.joinToString("\n")
 
         val planText = if (plan.isEmpty()) "(Noch kein Plan)" else plan.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
         val notesText = if (notes.isEmpty()) "(Leer)" else notes.joinToString("\n") { "- $it" }
-        val histText = if (history.isEmpty()) "Noch keine Schritte." else history.takeLast(10).mapIndexed { i, h -> "${i + 1}. $h" }.joinToString("\n")
+        val histText = if (history.isEmpty()) "Noch keine Schritte." else history.takeLast(8).mapIndexed { i, h -> "${i + 1}. $h" }.joinToString("\n")
         val diffText = computeSnapshotDiff(prevSnapshot, snapshot)
 
         val elemText = snapshot.elements.joinToString("\n") { e ->
@@ -157,30 +177,24 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
 
         val userPrompt = """
 ZIEL: $goal
+$knowledgeBlock$appsBlock$memBlock
+ERFOLGSKRITERIEN (ALLE müssen erfüllt sein vor done:true!):
+$criteriaText
 
-PERSÖNLICHES WISSEN DES NUTZERS:
-$knowledgeText
-
-INSTALLIERTE APPS AUF DIESEM HANDY (nutze open_app mit Paketname!):
-$installedApps
-
-SESSION-GEDÄCHTNIS:
-$memText
-
-DEIN PLAN:
+PLAN:
 $planText
 
 NOTIZBLOCK:
 $notesText
 
 AKTUELLER BILDSCHIRM:
-App/Paket: ${snapshot.packageName}
-Sichtbarer Text: ${snapshot.screenText.ifBlank { "(Kein Text)" }}
+App: ${snapshot.packageName}
+Text: ${snapshot.screenText.ifBlank { "(Kein Text)" }}
 
-BISHERIGER VERLAUF:
+VERLAUF:
 $histText
-${if (diffText.isNotBlank()) "\nÄNDERUNGEN SEIT LETZTEM SCHRITT:\n$diffText\n" else ""}
-INTERAKTIVE ELEMENTE (${snapshot.elements.size}):
+${if (diffText.isNotBlank()) "\nÄNDERUNGEN:\n$diffText\n" else ""}
+ELEMENTE (${snapshot.elements.size}):
 $elemText
 """.trimIndent()
 
@@ -192,7 +206,7 @@ $elemText
             try {
                 AuraStorage.recordModelCall(activeModel)
                 val isInteractions = activeModel.startsWith("gemini-4", ignoreCase = true)
-                val timeout = if (isInteractions) 38L else 20L
+                val timeout = if (isInteractions) 36L else 20L
 
                 val req = if (isInteractions) {
                     val body = JSONObject().apply { put("model", activeModel); put("input", "$SYSTEM_INSTRUCTION\n\n$userPrompt") }
@@ -202,7 +216,7 @@ $elemText
                     val encModel = URLEncoder.encode(activeModel, "UTF-8")
                     val encKey = URLEncoder.encode(cfg.apiKey, "UTF-8")
                     val parts = JSONArray().put(JSONObject().put("text", userPrompt))
-                    if (cfg.visionEnabled && !snapshot.screenshotBase64.isNullOrBlank()) {
+                    if (!snapshot.screenshotBase64.isNullOrBlank()) {
                         parts.put(JSONObject().apply {
                             put("inlineData", JSONObject().apply { put("mimeType", "image/jpeg"); put("data", snapshot.screenshotBase64) })
                         })
@@ -222,13 +236,16 @@ $elemText
                         val fb = AuraStorage.getNextFallbackModel(activeModel)
                         if (fb != null && attempt < maxAttempts) {
                             onStatus("Limit bei $activeModel – wechsle auf $fb...")
-                            activeModel = fb; delay(600); return@use
+                            activeModel = fb
+                            delay(1200L * attempt)
+                            return@use
                         }
-                        throw RuntimeException("HTTP 429: Tageskontingent oder Rate-Limit erreicht.")
+                        throw RuntimeException("API-Limit (429) erreicht – bitte kurz warten.")
                     }
                     if (res.code == 503 && attempt < maxAttempts) {
-                        onStatus("API kurz ausgelastet (503) – Versuch ${attempt + 1}...")
-                        delay(1500L * attempt); return@use
+                        onStatus("API kurz ausgelastet – Versuch ${attempt + 1}...")
+                        delay(1800L * attempt)
+                        return@use
                     }
                     if (!res.isSuccessful) {
                         val msg = try { JSONObject(raw).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
@@ -255,8 +272,8 @@ $elemText
                 }
             } catch (e: Exception) {
                 lastError = e
-                if (attempt >= maxAttempts || (e.message ?: "").contains("HTTP 429")) throw e
-                delay(900)
+                if (attempt >= maxAttempts) throw e
+                delay(1200L * attempt)
             }
         }
         throw (lastError ?: RuntimeException("Unbekannter API-Fehler"))
@@ -267,6 +284,8 @@ $elemText
         val j = JSONObject(cleaned)
         val planList = mutableListOf<String>()
         j.optJSONArray("plan")?.let { arr -> for (i in 0 until arr.length()) planList.add(arr.optString(i)) }
+        val criteriaList = mutableListOf<String>()
+        j.optJSONArray("success_criteria")?.let { arr -> for (i in 0 until arr.length()) criteriaList.add(arr.optString(i)) }
         val entList = mutableListOf<String>()
         j.optJSONArray("entities")?.let { arr -> for (i in 0 until arr.length()) entList.add(arr.optString(i)) }
         val actions = mutableListOf<AgentAction>()
@@ -289,7 +308,8 @@ $elemText
             }
         }
         return AgentPlanResponse(
-            plan = planList, saveNote = j.optString("save_note", ""), entities = entList,
+            plan = planList, successCriteria = criteriaList,
+            saveNote = j.optString("save_note", ""), entities = entList,
             thought = j.optString("thought", "Ich führe den nächsten Schritt aus."),
             actions = actions, done = j.optBoolean("done", false), fail = j.optBoolean("fail", false),
             summary = j.optString("summary", "")
