@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA HUD v1.0.2</title>
+  <title>AURA HUD v1.1</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -72,35 +72,6 @@
     .prompt-send svg { width: 15px; height: 15px; transform: translate(1px, -1px) rotate(45deg); }
     .prompt-mic svg { width: 16px; height: 16px; }
 
-    /* Bottom Thought Pill — Solid Dark + Space on Right for Native Red Stop Circle */
-    .thought-pill {
-      display: none; align-items: flex-start; gap: 10px;
-      padding: 14px 58px 14px 16px; border-radius: 22px;
-      background: #0E1017;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      color: #F8FAFC;
-      font-size: 13.8px; line-height: 1.48;
-      min-height: 58px;
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-      width: min(410px, 94vw);
-      pointer-events: none;
-      animation: riseIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    body.running .thought-pill { display: flex; }
-    body.state-thinking .thought-pill { border-color: rgba(167, 139, 250, 0.55); }
-    body.state-acting .thought-pill { border-color: rgba(56, 189, 248, 0.55); }
-
-    .thought-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-top: 2px; }
-    .thought-dots { display: none; align-items: center; gap: 3px; }
-    body.state-thinking .thought-dots { display: inline-flex; }
-    .thought-dots span { width: 5px; height: 5px; border-radius: 50%; background: #C4B5FD; animation: thinkDotBounce 1.1s ease-in-out infinite; }
-    .thought-dots span:nth-child(2) { animation-delay: 0.18s; }
-    .thought-dots span:nth-child(3) { animation-delay: 0.36s; }
-    @keyframes thinkDotBounce { 0%, 80%, 100% { transform: scale(0.65); opacity: 0.4; } 40% { transform: scale(1.15); opacity: 1; } }
-    .thought-step { font-size: 11.5px; font-weight: 700; color: #7DD3FC; }
-    body.state-thinking .thought-step { color: #C4B5FD; }
-    .thought-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 450; }
-
     .confirm-pill, .continue-pill {
       display: none; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; border-radius: 999px;
       background: #0E1017; border: 1px solid rgba(125,211,252,0.45); color: #FAFAFA;
@@ -124,8 +95,8 @@
     .toast-pill.success { color: #A7F3D0; border-color: rgba(167,243,208,0.40); }
 
     .result-card {
-      display: none; flex-direction: column; gap: 12px; width: min(410px, 94vw); max-height: 46vh;
-      padding: 16px 18px; border-radius: 24px;
+      display: none; flex-direction: column; gap: 12px; width: min(410px, 94vw); max-height: 54vh;
+      padding: 16px 16px 14px; border-radius: 24px;
       background: #0E1017;
       border: 1px solid rgba(255,255,255,0.18); color: #F8FAFC;
       box-shadow: 0 24px 60px rgba(0,0,0,0.75);
@@ -137,8 +108,26 @@
     .result-dot { width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #FFFFFF 0%, #7DD3FC 45%, #0284C7 100%); }
     .result-title { font-size: 13.5px; font-weight: 650; color: #E2E8F0; }
     .result-actions { display: flex; gap: 8px; }
-    .result-icon-btn { width: 30px; height: 30px; border-radius: 50%; border: none; background: rgba(255,255,255,0.10); color: #E2E8F0; display: grid; place-items: center; font-size: 13px; }
-    .result-body { font-size: 14px; line-height: 1.58; color: #F1F5F9; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
+    .result-icon-btn {
+      width: 32px; height: 32px; border-radius: 50%; border: none;
+      background: rgba(255,255,255,0.09); color: #E2E8F0;
+      display: grid; place-items: center; padding: 0;
+    }
+    .result-icon-btn svg { width: 15px; height: 15px; display: block; }
+    .result-body { font-size: 14px; line-height: 1.58; color: #F1F5F9; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 26vh; }
+
+    .followup-bar {
+      display: flex; align-items: flex-end; gap: 6px;
+      padding: 6px 6px 6px 14px; border-radius: 20px;
+      background: #171A24; border: 1px solid rgba(255,255,255,0.12);
+    }
+    .followup-input {
+      flex: 1; background: transparent; border: none; outline: none; color: #FAFAFA;
+      font-size: 14px; line-height: 1.38; font-family: inherit;
+      padding: 6px 0; min-width: 0; resize: none; max-height: 84px; overflow-y: auto;
+    }
+    .followup-input::placeholder { color: #94A3B8; }
+    .followup-bar .prompt-mic, .followup-bar .prompt-send { width: 32px; height: 32px; }
   </style>
 </head>
 <body>
@@ -164,14 +153,6 @@
     </div>
 
     <div class="bottom-zone">
-      <div id="thoughtPill" class="thought-pill">
-        <span class="thought-meta">
-          <span class="thought-dots"><span></span><span></span><span></span></span>
-          <span id="thoughtStep" class="thought-step">1/12</span>
-        </span>
-        <span id="thoughtText" class="thought-text">Ich schaue mir deinen Bildschirm an…</span>
-      </div>
-
       <div id="confirmPill" class="confirm-pill">
         <span id="confirmText">Aktion bestätigen?</span>
         <button id="confirmAllow" class="confirm-btn confirm-allow" type="button">Ausführen</button>
@@ -179,7 +160,7 @@
       </div>
 
       <div id="continuePill" class="continue-pill">
-        <span id="continueText">Schritte erreicht – weitermachen?</span>
+        <span id="continueText">Ich komme nicht weiter – weitermachen?</span>
         <button id="continueYes" class="confirm-btn confirm-allow" type="button">Weiter</button>
         <button id="continueNo" class="confirm-btn confirm-deny" type="button">Stopp</button>
       </div>
@@ -190,11 +171,35 @@
         <div class="result-head">
           <div class="result-title-wrap"><span class="result-dot"></span><span class="result-title">AURA</span></div>
           <div class="result-actions">
-            <button id="copyBtn" class="result-icon-btn" type="button" title="Kopieren">⧉</button>
-            <button id="closeBtn" class="result-icon-btn" type="button" title="Schließen">✕</button>
+            <button id="copyBtn" class="result-icon-btn" type="button" title="Kopieren">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2.5"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+            </button>
+            <button id="closeBtn" class="result-icon-btn" type="button" title="Schließen">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M18 6L6 18M6 6l12 12"></path>
+              </svg>
+            </button>
           </div>
         </div>
         <div id="resultBody" class="result-body"></div>
+        <div class="followup-bar">
+          <textarea id="followupInput" class="followup-input" rows="1" placeholder="Nachfragen oder weitermachen…"></textarea>
+          <button id="followupMicBtn" class="prompt-mic" type="button" aria-label="Folgefrage sprechen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+              <path d="M5 10a7 7 0 0 0 14 0"></path>
+              <line x1="12" y1="17" x2="12" y2="21"></line>
+            </svg>
+          </button>
+          <button id="followupSendBtn" class="prompt-send" type="button" aria-label="Absenden">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M12 4.2L19.2 19.2L12 16.1L4.8 19.2L12 4.2Z" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -204,8 +209,6 @@
     const promptInput = document.getElementById("promptInput");
     const micBtn = document.getElementById("micBtn");
     const sendBtn = document.getElementById("sendBtn");
-    const thoughtStep = document.getElementById("thoughtStep");
-    const thoughtText = document.getElementById("thoughtText");
     const confirmPill = document.getElementById("confirmPill");
     const confirmText = document.getElementById("confirmText");
     const continuePill = document.getElementById("continuePill");
@@ -213,12 +216,15 @@
     const toastPill = document.getElementById("toastPill");
     const resultCard = document.getElementById("resultCard");
     const resultBody = document.getElementById("resultBody");
+    const followupInput = document.getElementById("followupInput");
+    const followupMicBtn = document.getElementById("followupMicBtn");
+    const followupSendBtn = document.getElementById("followupSendBtn");
 
-    let running = false, pillOpen = false, listening = false, lastResult = "", toastTimer = null;
+    let running = false, pillOpen = false, listening = false, voiceTarget = "main", lastResult = "", toastTimer = null;
 
-    function autoGrow() {
-      promptInput.style.height = "auto";
-      promptInput.style.height = Math.min(promptInput.scrollHeight, 130) + "px";
+    function autoGrow(el, maxH = 130) {
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, maxH) + "px";
     }
 
     function setVisualState(state) {
@@ -227,21 +233,22 @@
     }
 
     function syncWindowMode() {
-      const hasInteractive = pillOpen ||
+      const resultOpen = resultCard.classList.contains("visible");
+      const needsInput = pillOpen || resultOpen;
+      const hasInteractive = needsInput ||
         confirmPill.classList.contains("visible") ||
         continuePill.classList.contains("visible") ||
-        resultCard.classList.contains("visible") ||
         toastPill.classList.contains("visible");
-      const visible = running || hasInteractive;
-      if (window.AuraBridge) window.AuraBridge.setOverlayMode(visible, pillOpen, hasInteractive);
+      if (window.AuraBridge) window.AuraBridge.setOverlayMode(hasInteractive, needsInput, hasInteractive);
     }
 
     function openPromptWithAutoVoice() {
       pillOpen = true;
+      voiceTarget = "main";
       promptWrap.classList.add("open");
       hideToast(); hideResult();
       promptInput.value = "";
-      autoGrow();
+      autoGrow(promptInput);
       syncWindowMode();
       window.AuraBridge?.startVoiceInput();
     }
@@ -259,21 +266,47 @@
       const goal = promptInput.value.trim();
       if (!goal) return;
       promptInput.value = "";
-      autoGrow();
+      autoGrow(promptInput);
       closePrompt();
       window.AuraBridge?.startAgent(goal);
+    }
+
+    function submitFollowUp() {
+      const text = followupInput.value.trim();
+      if (!text) return;
+      followupInput.value = "";
+      autoGrow(followupInput, 84);
+      followupInput.blur();
+      hideResult();
+      if (listening) window.AuraBridge?.stopVoiceInput();
+      window.AuraBridge?.startFollowUp(text);
     }
 
     function hideToast() { clearTimeout(toastTimer); toastPill.classList.remove("visible"); syncWindowMode(); }
     function hideResult() { resultCard.classList.remove("visible"); syncWindowMode(); }
 
-    promptInput.addEventListener("focus", () => { if (listening) window.AuraBridge?.stopVoiceInput(); });
-    promptInput.addEventListener("input", autoGrow);
+    promptInput.addEventListener("focus", () => { if (listening && voiceTarget === "main") window.AuraBridge?.stopVoiceInput(); });
+    promptInput.addEventListener("input", () => autoGrow(promptInput, 130));
     promptInput.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitPrompt(); }
     });
-    micBtn.addEventListener("click", () => { if (listening) window.AuraBridge?.stopVoiceInput(); else window.AuraBridge?.startVoiceInput(); });
+    micBtn.addEventListener("click", () => {
+      voiceTarget = "main";
+      if (listening) window.AuraBridge?.stopVoiceInput(); else window.AuraBridge?.startVoiceInput();
+    });
     sendBtn.addEventListener("click", submitPrompt);
+
+    followupInput.addEventListener("focus", () => { if (listening && voiceTarget === "followup") window.AuraBridge?.stopVoiceInput(); });
+    followupInput.addEventListener("input", () => autoGrow(followupInput, 84));
+    followupInput.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitFollowUp(); }
+    });
+    followupMicBtn.addEventListener("click", () => {
+      voiceTarget = "followup";
+      if (listening) window.AuraBridge?.stopVoiceInput(); else window.AuraBridge?.startVoiceInput();
+    });
+    followupSendBtn.addEventListener("click", submitFollowUp);
+
     toastPill.addEventListener("click", hideToast);
     document.getElementById("closeBtn").addEventListener("click", hideResult);
     document.getElementById("copyBtn").addEventListener("click", () => { if (lastResult) window.AuraBridge?.copyText(lastResult); });
@@ -288,16 +321,12 @@
         if (pillOpen) closePrompt();
         else openPromptWithAutoVoice();
       },
-      setRunning(isRunning, round, maxRounds, message, phase) {
+      setRunning(isRunning) {
         running = !!isRunning;
-        document.body.classList.toggle("running", running);
         if (running) {
           pillOpen = false;
           promptWrap.classList.remove("open");
           hideToast(); hideResult();
-          setVisualState((phase === "thinking" || phase === "verifying") ? "thinking" : "acting");
-          if (round) thoughtStep.textContent = `${round}/${maxRounds}`;
-          if (message) thoughtText.textContent = message;
         } else {
           setVisualState("idle");
           confirmPill.classList.remove("visible");
@@ -309,21 +338,56 @@
         clearTimeout(toastTimer); toastPill.textContent = text; toastPill.className = `toast-pill visible ${type}`;
         syncWindowMode(); toastTimer = setTimeout(hideToast, type === "error" ? 6500 : 4200);
       },
-      showResult(text) { hideToast(); lastResult = String(text || ""); resultBody.textContent = lastResult; resultCard.classList.add("visible"); syncWindowMode(); },
+      showResult(text) {
+        hideToast();
+        lastResult = String(text || "");
+        resultBody.textContent = lastResult;
+        followupInput.value = "";
+        autoGrow(followupInput, 84);
+        resultCard.classList.add("visible");
+        syncWindowMode();
+      },
       showConfirm(label) { confirmText.textContent = `„${label}“ ausführen?`; confirmPill.classList.add("visible"); syncWindowMode(); },
-      showContinue(text) { continueText.textContent = text || "Schritte erreicht – weitermachen?"; continuePill.classList.add("visible"); syncWindowMode(); },
+      showContinue(text) { continueText.textContent = text || "Ich komme nicht weiter – weitermachen?"; continuePill.classList.add("visible"); syncWindowMode(); },
       setVoiceListening(active) {
         listening = !!active;
-        micBtn.classList.toggle("listening", listening);
-        if (listening) { setVisualState("listening"); promptInput.placeholder = "Ich höre zu…"; }
-        else { if (!running) setVisualState("idle"); promptInput.placeholder = "Sprich los oder tippe…"; }
+        const activeBtn = voiceTarget === "followup" ? followupMicBtn : micBtn;
+        micBtn.classList.remove("listening");
+        followupMicBtn.classList.remove("listening");
+        if (listening) {
+          activeBtn.classList.add("listening");
+          setVisualState("listening");
+          if (voiceTarget === "main") promptInput.placeholder = "Ich höre zu…";
+          else followupInput.placeholder = "Ich höre zu…";
+        } else {
+          if (!running) setVisualState("idle");
+          promptInput.placeholder = "Sprich los oder tippe…";
+          followupInput.placeholder = "Nachfragen oder weitermachen…";
+        }
       },
-      setVoicePartial(text) { if (text) { promptInput.value = text; autoGrow(); } },
+      setVoicePartial(text) {
+        if (!text) return;
+        const target = voiceTarget === "followup" ? followupInput : promptInput;
+        target.value = text;
+        autoGrow(target, voiceTarget === "followup" ? 84 : 130);
+      },
       setVoiceResult(text) {
         listening = false;
         micBtn.classList.remove("listening");
-        if (text && text.trim()) { promptInput.value = text.trim(); autoGrow(); setTimeout(submitPrompt, 180); }
-        else if (!running) setVisualState("idle");
+        followupMicBtn.classList.remove("listening");
+        if (text && text.trim()) {
+          if (voiceTarget === "followup") {
+            followupInput.value = text.trim();
+            autoGrow(followupInput, 84);
+            setTimeout(submitFollowUp, 180);
+          } else {
+            promptInput.value = text.trim();
+            autoGrow(promptInput, 130);
+            setTimeout(submitPrompt, 180);
+          }
+        } else if (!running) {
+          setVisualState("idle");
+        }
       }
     };
   </script>

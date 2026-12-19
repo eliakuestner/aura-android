@@ -1,6 +1,8 @@
-# AURA Android Agent v1.0.0
+# AURA Android Agent v1.1.0 (Android 17 / One UI 9.0)
 
-- **Gedanken-Pille unten (kontraststark & unüberdeckt):** Die Live-Gedanken und Ergebnis-Karten sitzen jetzt unten über der Navigationsleiste auf einer kontrastreichen, dunklen Glass-Oberfläche – sie verdecken keine Suchleisten mehr, und der letzte Gedanke bleibt während des Nachdenkens lesbar stehen.
-- **Wabernde Top-Edge-Aura + Vollbild-3D-Morph + Edge-Glow:** Organische Bezier-Aura am oberen Bildschirmrand (Grün = Zuhören · Lila = Denken · Blau = Handeln) kombiniert mit dem Vollbild-3D-Liquid-Morphing-Feld.
-- **Android & One UI OS-Wissen + `long_press`:** Kennt Gesten wie Long-Press auf leere Homescreen-Flächen für Widgets, Schnelleinstellungen & App-Drawer.
-- **Direktantworten:** Reine Wissensfragen beantwortet AURA sofort in Runde 1 ohne Umweg über Chrome/Google.
+- **Android 17 (`compileSdk` & `targetSdk = 37`):** Behebt die System-Kompatibilitätswarnung.
+- **Native Frosted-Glass Gedanken-Pille + mittiges rotes `✕` darüber:** 100 % lesbar dank nativem `blurBehindRadius` und vollem Platz für den Text.
+- **Organischer Top-to-Bottom-Sweep:** Der grüne Zuhör-Schimmer fließt weich von oben (Kamera) über den gesamten Bildschirm nach unten ein.
+- **Smartes Ausweichen (kein Flackern):** Nur wenn ein Button direkt hinter der Gedanken-Pille liegt, gleitet sie für diesen einen Tipp kurz nach oben.
+- **Stuck-Detection & strenger Vision-Abschluss-Check:** Kein starres Runden-Limit mehr; prüft per Screenshot auf offene *Speichern*-/*Senden*-/*Play*-Buttons.
+- **Folge-Prompt in der Abschluss-Karte + sauberes SVG-Copy-Icon:** Direkt nachfragen oder die Aufgabe mit vollem Kontext weiterführen.

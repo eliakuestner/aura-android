@@ -16,24 +16,34 @@ class AuraAgentEngine(
     private val uiCallback: UiCallback
 ) {
     interface UiCallback {
-        fun onHudUpdate(running: Boolean, round: Int, maxRounds: Int, message: String, phase: String)
+        fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String)
         fun onResult(text: String, speak: Boolean)
         fun onToast(text: String, type: String)
         fun onAskConfirm(label: String)
         fun onAskContinue(message: String)
     }
 
+    private data class PreviousRunContext(
+        val goal: String,
+        val summary: String,
+        val notes: List<String>
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var currentJob: Job? = null
     private var confirmDeferred: CompletableDeferred<Boolean>? = null
     private var continueDeferred: CompletableDeferred<Boolean>? = null
+    private var lastRunContext: PreviousRunContext? = null
 
     private val sensitiveRe = Regex(
         "\\b(löschen|delete|remove|kaufen|buy|bestellen|order|bezahlen|pay|anrufen|call)\\b",
         RegexOption.IGNORE_CASE
     )
 
-    fun start(goal: String) {
+    fun start(goal: String) = launchGoal(goal, followUp = false)
+    fun startFollowUp(followUpGoal: String) = launchGoal(followUpGoal, followUp = true)
+
+    private fun launchGoal(goal: String, followUp: Boolean) {
         stop(silent = true)
         val cfg = AuraStorage.loadConfig(context)
         if (cfg.apiKey.isBlank()) {
@@ -44,7 +54,8 @@ class AuraAgentEngine(
             uiCallback.onToast("Bitte zuerst die Bedienungshilfe „AURA Screen Agent“ aktivieren.", "error")
             return
         }
-        currentJob = scope.launch { runLoop(goal, cfg) }
+        val prev = if (followUp) lastRunContext else null
+        currentJob = scope.launch { runLoop(goal, cfg, prev) }
     }
 
     fun stop(silent: Boolean = false) {
@@ -52,7 +63,7 @@ class AuraAgentEngine(
         confirmDeferred?.complete(false); confirmDeferred = null
         continueDeferred?.complete(false); continueDeferred = null
         if (!silent) {
-            uiCallback.onHudUpdate(false, 0, 12, "", "idle")
+            uiCallback.onHudUpdate(false, 0, "", "idle")
             uiCallback.onToast("Gestoppt.", "info")
         }
     }
@@ -75,46 +86,65 @@ class AuraAgentEngine(
         return null
     }
 
-    private suspend fun runLoop(goal: String, cfg: AuraConfig) {
+    private suspend fun runLoop(rawGoal: String, cfg: AuraConfig, prevCtx: PreviousRunContext?) {
+        val effectiveGoal = if (prevCtx != null) {
+            "FOLGEAUFTRAG aufbauend auf vorherigem Auftrag (\"${prevCtx.goal}\" -> Ergebnis: \"${prevCtx.summary}\"): $rawGoal"
+        } else rawGoal
+
         val plan = mutableListOf<String>()
         val successCriteria = mutableListOf<String>()
-        val notes = mutableListOf<String>()
+        val notes = (prevCtx?.notes ?: emptyList()).toMutableList()
         val history = mutableListOf<String>()
+        if (prevCtx != null) {
+            history.add("KONTEXT: Vorheriger Auftrag war \"${prevCtx.goal}\" (Ergebnis: \"${prevCtx.summary}\"). Führe jetzt den Folgeauftrag direkt weiter.")
+        }
+
         var round = 0
-        var maxRounds = cfg.maxRounds
+        val hardSafetyCap = 30
         var verifiedOnce = false
+        var forceVisionNext = false
         var escalateNext = false
         var lastActionSig = ""
-        var repeatCount = 0
+        var stuckStreak = 0
         var prevSnapshot: ScreenSnapshot? = null
         var needAppList = true
         var lastApiCallTs = 0L
         var lastThought = ""
 
         try {
-            resolveFastPath(goal)?.let { (url, reason) ->
-                val a11y = AuraAccessibilityService.instance
-                if (a11y != null && a11y.openUrlFastPath(url)) {
-                    history.add("FAST_PATH -> $url")
-                    lastThought = reason
-                    uiCallback.onHudUpdate(true, 1, maxRounds, reason, "acting")
-                    delay(1400)
+            if (prevCtx == null) {
+                resolveFastPath(rawGoal)?.let { (url, reason) ->
+                    val a11y = AuraAccessibilityService.instance
+                    if (a11y != null && a11y.openUrlFastPath(url)) {
+                        history.add("FAST_PATH -> $url")
+                        lastThought = reason
+                        uiCallback.onHudUpdate(true, 1, reason, "acting")
+                        delay(1400)
+                    }
                 }
             }
 
             while (true) {
                 round++
-                if (round > maxRounds) {
+
+                if (stuckStreak >= 3 || round > hardSafetyCap) {
                     val def = CompletableDeferred<Boolean>()
                     continueDeferred = def
-                    uiCallback.onAskContinue("$maxRounds Schritte erreicht – weitermachen?")
+                    val promptMsg = if (stuckStreak >= 3) {
+                        "Ich komme gerade nicht weiter – trotzdem weitermachen?"
+                    } else {
+                        "$hardSafetyCap Schritte erreicht – weitermachen?"
+                    }
+                    uiCallback.onAskContinue(promptMsg)
                     val more = def.await()
                     if (!more) {
-                        uiCallback.onHudUpdate(false, 0, maxRounds, "", "idle")
-                        uiCallback.onToast("Nach $maxRounds Schritten pausiert.", "info")
+                        uiCallback.onHudUpdate(false, 0, "", "idle")
+                        uiCallback.onToast("Pausiert.", "info")
                         return
                     }
-                    maxRounds += 10
+                    stuckStreak = 0
+                    escalateNext = true
+                    forceVisionNext = true
                 }
 
                 val elapsed = System.currentTimeMillis() - lastApiCallTs
@@ -123,12 +153,14 @@ class AuraAgentEngine(
                 val a11y = AuraAccessibilityService.instance
                     ?: throw RuntimeException("Bedienungshilfe wurde getrennt.")
 
-                // Keep lastThought visible while thinking so the user can actually read it!
                 val displayMsg = lastThought.ifBlank { "Ich schaue mir deine Anfrage an…" }
-                uiCallback.onHudUpdate(true, round, maxRounds, displayMsg, "thinking")
+                uiCallback.onHudUpdate(true, round, displayMsg, "thinking")
 
                 val rawSnap = a11y.captureScreenSnapshot(null, round)
-                val shouldTakeVision = cfg.visionEnabled && (round == 1 || escalateNext || verifiedOnce || rawSnap.elements.size < 6)
+                val shouldTakeVision = cfg.visionEnabled && (
+                    round == 1 || forceVisionNext || escalateNext || verifiedOnce || rawSnap.elements.size < 6
+                )
+                forceVisionNext = false
                 val snapshot = if (shouldTakeVision) {
                     rawSnap.copy(screenshotBase64 = a11y.takeVisionScreenshotBase64())
                 } else rawSnap
@@ -143,11 +175,11 @@ class AuraAgentEngine(
                 lastApiCallTs = System.currentTimeMillis()
 
                 val response = GeminiClient.requestNextStep(
-                    ctx = context, cfg = cfg, goal = goal, round = round,
+                    ctx = context, cfg = cfg, goal = effectiveGoal, round = round,
                     includeAppList = needAppList, snapshot = snapshot,
                     prevSnapshot = prevSnapshot, plan = plan, successCriteria = successCriteria,
                     notes = notes, history = history, phase = phase
-                ) { status -> uiCallback.onHudUpdate(true, round, maxRounds, status, "thinking") }
+                ) { status -> uiCallback.onHudUpdate(true, round, status, "thinking") }
 
                 needAppList = false
                 prevSnapshot = snapshot
@@ -158,26 +190,31 @@ class AuraAgentEngine(
                 if (response.saveNote.isNotBlank()) notes.add(response.saveNote.take(600))
                 if (response.thought.isNotBlank()) lastThought = response.thought
 
-                uiCallback.onHudUpdate(true, round, maxRounds, lastThought, "acting")
+                uiCallback.onHudUpdate(true, round, lastThought, "acting")
 
                 if (response.done) {
-                    // Direct Answer on Round 1 (no actions taken, pure Q&A) -> accept immediately!
-                    val isDirectAnswer = (round == 1 && history.isEmpty() && response.actions.isEmpty())
-                    if (!isDirectAnswer && !verifiedOnce && round < maxRounds && successCriteria.isNotEmpty()) {
+                    val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty() && response.actions.isEmpty())
+                    if (!isDirectAnswer && !verifiedOnce) {
                         verifiedOnce = true
-                        history.add("STRENGER ABSCHLUSS-CHECK: Prüfe JEDES Kriterium aus ERFOLGSKRITERIEN am aktuellen Bildschirm! Wenn noch etwas fehlt, setze done:false und erledige es jetzt.")
+                        forceVisionNext = true
+                        history.add(
+                            "STRENGER VISION-ABSCHLUSS-CHECK: Prüfe den neuen Screenshot kritisch! " +
+                            "Sind noch 'Speichern'/'Senden'/'Fertig'-Buttons offen? Stimmt das angezeigte Datum/der Titel? " +
+                            "Läuft bei Musik die Wiedergabe wirklich? Falls noch IRGENDETWAS fehlt, setze done:false und erledige den letzten Schritt jetzt!"
+                        )
                         delay(450)
                         continue
                     }
                     val msg = response.summary.ifBlank { "Auftrag erledigt." }
-                    AuraStorage.saveSessionMemory(context, goal, msg, snapshot.packageName, response.entities)
-                    uiCallback.onHudUpdate(false, round, maxRounds, "", "idle")
+                    lastRunContext = PreviousRunContext(rawGoal, msg, notes.toList())
+                    AuraStorage.saveSessionMemory(context, rawGoal, msg, snapshot.packageName, response.entities)
+                    uiCallback.onHudUpdate(false, round, "", "idle")
                     uiCallback.onResult(msg, cfg.ttsEnabled)
                     return
                 }
 
                 if (response.fail) {
-                    uiCallback.onHudUpdate(false, round, maxRounds, "", "idle")
+                    uiCallback.onHudUpdate(false, round, "", "idle")
                     uiCallback.onToast(response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }, "error")
                     return
                 }
@@ -185,21 +222,21 @@ class AuraAgentEngine(
                 val actions = response.actions.take(5)
                 val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}" }
                 if (actions.isNotEmpty() && sig == lastActionSig) {
-                    repeatCount++
-                    if (repeatCount >= 2) {
-                        history.add("LOOP_BREAKER: Dieselbe Aktion wurde wiederholt ohne Fortschritt. Wähle eine andere Strategie.")
-                        escalateNext = true; repeatCount = 0; continue
-                    }
+                    stuckStreak++
+                    history.add("LOOP_HINWEIS: Dieselbe Aktion wurde wiederholt (Versuch $stuckStreak/3). Wähle eine andere Strategie.")
+                    escalateNext = true
+                    forceVisionNext = true
                 } else {
-                    lastActionSig = sig; repeatCount = 0
+                    lastActionSig = sig
                 }
 
                 if (actions.isEmpty()) {
-                    uiCallback.onHudUpdate(false, round, maxRounds, "", "idle")
+                    uiCallback.onHudUpdate(false, round, "", "idle")
                     uiCallback.onToast("Keine ausführbare Aktion erhalten.", "error")
                     return
                 }
 
+                var anyProgress = false
                 for (act in actions) {
                     when (act.action) {
                         "tap" -> {
@@ -213,56 +250,71 @@ class AuraAgentEngine(
                             }
                             val beforeHash = snapshot.screenText.hashCode()
                             val ok = a11y.tapElement(id)
-                            delay(350)
+                            delay(360)
                             val afterSnap = a11y.captureScreenSnapshot(null, round)
-                            if (!ok || (afterSnap.packageName == snapshot.packageName && afterSnap.screenText.hashCode() == beforeHash && afterSnap.elements.size == snapshot.elements.size)) {
+                            val changed = ok && !(afterSnap.packageName == snapshot.packageName &&
+                                afterSnap.screenText.hashCode() == beforeHash &&
+                                afterSnap.elements.size == snapshot.elements.size)
+                            if (!changed) {
                                 a11y.markElementBlocked(id, round + 2)
                                 history.add("NO-OP: tap [#$id \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
                             } else {
+                                anyProgress = true
                                 history.add("tap [#$id \"$label\"] -> ok")
                             }
                         }
                         "tap_at" -> {
                             val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
+                            if (ok) anyProgress = true
                             history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                         }
                         "long_press" -> {
                             val id = act.id ?: continue
                             val label = a11y.getElementLabel(id)
                             val ok = a11y.longPressElement(id)
+                            if (ok) anyProgress = true
                             history.add("long_press [#$id \"$label\"] -> ${if (ok) "ok" else "fail"}")
                             delay(500)
                         }
                         "long_press_at" -> {
                             val ok = a11y.longPressAtNormalized(act.x ?: 0.5, act.y ?: 0.35)
+                            if (ok) anyProgress = true
                             history.add("long_press_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                             delay(500)
                         }
                         "type" -> {
                             val id = act.id ?: continue
                             val ok = a11y.typeIntoElement(id, act.text)
+                            if (ok) anyProgress = true
                             history.add("type [#$id] \"${act.text.take(28)}\" -> ${if (ok) "ok" else "fail"}")
                         }
-                        "scroll" -> { a11y.scrollScreen(act.direction); history.add("scroll ${act.direction}") }
-                        "swipe" -> { a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); history.add("swipe") }
-                        "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); history.add("back") }
-                        "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); history.add("home") }
-                        "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); history.add("recents") }
+                        "scroll" -> { a11y.scrollScreen(act.direction); anyProgress = true; history.add("scroll ${act.direction}") }
+                        "swipe" -> { a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true; history.add("swipe") }
+                        "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; history.add("back") }
+                        "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; history.add("home") }
+                        "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; history.add("recents") }
                         "open_app" -> {
                             val ok = a11y.openAppByName(act.text)
-                            if (!ok) needAppList = true
+                            if (ok) anyProgress = true else needAppList = true
                             history.add("open_app \"${act.text}\" -> ${if (ok) "ok" else "nicht gefunden"}")
                             delay(1000)
                         }
                         "wait" -> { delay(1200); history.add("wait") }
                     }
-                    delay(360)
+                    delay(350)
+                }
+
+                if (anyProgress) {
+                    stuckStreak = 0
+                } else {
+                    stuckStreak++
+                    forceVisionNext = true
                 }
                 delay(280)
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return
-            uiCallback.onHudUpdate(false, round, maxRounds, "", "idle")
+            uiCallback.onHudUpdate(false, round, "", "idle")
             uiCallback.onToast(e.message ?: "Fehler im Agent-Loop.", "error")
         }
     }

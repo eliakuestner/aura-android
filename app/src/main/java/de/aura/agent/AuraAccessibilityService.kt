@@ -14,6 +14,7 @@ import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
@@ -43,6 +44,9 @@ class AuraAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: AuraAccessibilityService? = null
             private set
+
+        @Volatile
+        var dodgeOverlayCallback: ((Boolean) -> Unit)? = null
     }
 
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
@@ -74,7 +78,7 @@ class AuraAccessibilityService : AccessibilityService() {
         var idCounter = 1
 
         fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 28 || elements.size >= 80) return
+            if (node == null || depth > 28 || elements.size >= 85) return
             if (!node.isVisibleToUser) return
 
             val text = node.text?.toString()?.trim().orEmpty()
@@ -153,38 +157,57 @@ class AuraAccessibilityService : AccessibilityService() {
         } catch (_: Exception) { false }
     }
 
+    private suspend fun withSmartDodge(targetY: Float, block: suspend () -> Boolean): Boolean {
+        val screenH = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+        val collidesBottom = targetY > screenH * 0.68f
+        if (collidesBottom) {
+            dodgeOverlayCallback?.invoke(true)
+            delay(110)
+        }
+        return try {
+            block()
+        } finally {
+            if (collidesBottom) {
+                delay(220)
+                dodgeOverlayCallback?.invoke(false)
+            }
+        }
+    }
+
     suspend fun tapElement(id: Int): Boolean {
         val node = nodeMap[id] ?: return false
         if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val r = Rect(); node.getBoundsInScreen(r)
-        return dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L)
+        return withSmartDodge(r.exactCenterY()) {
+            dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L)
+        }
     }
 
     suspend fun tapAtNormalized(x: Double, y: Double): Boolean {
         val dm = resources.displayMetrics
         val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
         val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
-        return dispatchTap(px, py, 65L)
+        return withSmartDodge(py) { dispatchTap(px, py, 65L) }
     }
 
     suspend fun longPressElement(id: Int): Boolean {
         val node = nodeMap[id] ?: return false
         if (node.isLongClickable && node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
         val r = Rect(); node.getBoundsInScreen(r)
-        return dispatchTap(r.exactCenterX(), r.exactCenterY(), 780L)
+        return withSmartDodge(r.exactCenterY()) { dispatchTap(r.exactCenterX(), r.exactCenterY(), 780L) }
     }
 
     suspend fun longPressAtNormalized(x: Double, y: Double): Boolean {
         val dm = resources.displayMetrics
         val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
         val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
-        return dispatchTap(px, py, 780L)
+        return withSmartDodge(py) { dispatchTap(px, py, 780L) }
     }
 
     suspend fun typeIntoElement(id: Int, text: String): Boolean {
         val node = nodeMap[id] ?: return false
         val r = Rect(); node.getBoundsInScreen(r)
-        dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L)
+        withSmartDodge(r.exactCenterY()) { dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L) }
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
@@ -194,10 +217,10 @@ class AuraAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
         return when (direction.lowercase()) {
-            "up" -> dispatchSwipe(w * 0.5f, h * 0.30f, w * 0.5f, h * 0.78f, 340L)
-            "left" -> dispatchSwipe(w * 0.80f, h * 0.50f, w * 0.20f, h * 0.50f, 320L)
-            "right" -> dispatchSwipe(w * 0.20f, h * 0.50f, w * 0.80f, h * 0.50f, 320L)
-            else -> dispatchSwipe(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.28f, 340L)
+            "up" -> dispatchSwipe(w * 0.5f, h * 0.30f, w * 0.5f, h * 0.72f, 340L)
+            "left" -> dispatchSwipe(w * 0.80f, h * 0.45f, w * 0.20f, h * 0.45f, 320L)
+            "right" -> dispatchSwipe(w * 0.20f, h * 0.45f, w * 0.80f, h * 0.45f, 320L)
+            else -> dispatchSwipe(w * 0.5f, h * 0.66f, w * 0.5f, h * 0.24f, 340L)
         }
     }
 

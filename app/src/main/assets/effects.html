@@ -3,40 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA Fullscreen Morph & Aura</title>
+  <title>AURA Fullscreen Morph & Sweep</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden;
       background: transparent !important; pointer-events: none;
     }
+    .sweep-container {
+      position: fixed; inset: 0; pointer-events: none;
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 var(--sweep-solid, 0%), transparent var(--sweep-end, 0%));
+      mask-image: linear-gradient(to bottom, #000 0%, #000 var(--sweep-solid, 0%), transparent var(--sweep-end, 0%));
+    }
     .edge-glow {
       position: fixed; inset: 0; opacity: 0; pointer-events: none;
-      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.55s ease;
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.55s ease;
     }
     body.state-listening .edge-glow {
       opacity: 1;
-      box-shadow: inset 0 0 22px rgba(167,243,208,0.62), inset 0 0 68px rgba(52,211,153,0.46), inset 0 0 140px rgba(16,185,129,0.26);
+      box-shadow: inset 0 0 22px rgba(167,243,208,0.64), inset 0 0 68px rgba(52,211,153,0.48), inset 0 0 140px rgba(16,185,129,0.28);
     }
     body.state-thinking .edge-glow {
       opacity: 1;
-      box-shadow: inset 0 0 24px rgba(221,214,254,0.66), inset 0 0 74px rgba(167,139,250,0.50), inset 0 0 150px rgba(124,58,237,0.28);
+      box-shadow: inset 0 0 24px rgba(221,214,254,0.68), inset 0 0 74px rgba(167,139,250,0.52), inset 0 0 150px rgba(124,58,237,0.30);
     }
     body.state-acting .edge-glow {
       opacity: 1;
-      box-shadow: inset 0 0 22px rgba(186,230,253,0.62), inset 0 0 68px rgba(56,189,248,0.46), inset 0 0 140px rgba(14,165,233,0.26);
+      box-shadow: inset 0 0 22px rgba(186,230,253,0.64), inset 0 0 68px rgba(56,189,248,0.48), inset 0 0 140px rgba(14,165,233,0.28);
     }
     #morphCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
   </style>
 </head>
 <body>
-  <canvas id="morphCanvas"></canvas>
-  <div class="edge-glow"></div>
+  <div id="sweepWrap" class="sweep-container">
+    <canvas id="morphCanvas"></canvas>
+    <div class="edge-glow"></div>
+  </div>
   <script>
+    const sweepWrap = document.getElementById("sweepWrap");
     const canvas = document.getElementById("morphCanvas");
     const ctx = canvas.getContext("2d");
+
     let mode = "idle", morphTime = 0, masterOpacity = 0, morphFieldOpacity = 0, rafId = null;
-    let currentHue = 202;
+    let sweepProgress = 0;
+    let currentHue = 152;
     const MODE_HUES = { idle: 202, listening: 152, thinking: 268, acting: 202 };
 
     function resize() {
@@ -48,7 +58,6 @@
     window.addEventListener("resize", resize);
     resize();
 
-    // Organic multi-harmonic Bezier blob translated to the top edge (around the punch-hole camera)
     function traceTopBlob(cx, cy, rx, ry, t, phase, wobble) {
       const N = 14, pts = [];
       for (let i = 0; i < N; i++) {
@@ -80,18 +89,28 @@
       const active = mode !== "idle";
       const showMorph = mode === "thinking" || mode === "listening";
 
-      masterOpacity += ((active ? 1 : 0) - masterOpacity) * (active ? 0.08 : 0.05);
-      morphFieldOpacity += ((showMorph ? 1 : 0) - morphFieldOpacity) * (showMorph ? 0.06 : 0.04);
-      currentHue += ((MODE_HUES[mode] || 202) - currentHue) * 0.08;
+      masterOpacity += ((active ? 1 : 0) - masterOpacity) * (active ? 0.10 : 0.06);
+      morphFieldOpacity += ((showMorph ? 1 : 0) - morphFieldOpacity) * (showMorph ? 0.07 : 0.05);
 
+      if (active) {
+        sweepProgress += (1.28 - sweepProgress) * 0.085;
+      } else {
+        sweepProgress += (0 - sweepProgress) * 0.10;
+      }
+      const solidPct = Math.max(0, Math.min(100, (sweepProgress - 0.24) * 100));
+      const endPct = Math.max(0, Math.min(130, sweepProgress * 100));
+      sweepWrap.style.setProperty("--sweep-solid", solidPct.toFixed(1) + "%");
+      sweepWrap.style.setProperty("--sweep-end", endPct.toFixed(1) + "%");
+
+      currentHue += ((MODE_HUES[mode] || 202) - currentHue) * 0.08;
       ctx.clearRect(0, 0, w, h);
 
       if (!active && masterOpacity < 0.01) {
-        masterOpacity = 0; morphFieldOpacity = 0; rafId = null; return;
+        masterOpacity = 0; morphFieldOpacity = 0; sweepProgress = 0; rafId = null; return;
       }
 
       const alpha = masterOpacity;
-      morphTime += (mode === "thinking" ? 0.034 : 0.024);
+      morphTime += (mode === "thinking" ? 0.034 : 0.025);
       const t = morphTime;
       const ox = w * 0.5;
       const camY = 12;
@@ -99,7 +118,6 @@
       const h2 = Math.round(currentHue + 24);
       const h3 = Math.round(currentHue - 18);
 
-      // 1. Fullscreen 3D Liquid Morphing Wave & Shimmer Field (when thinking or listening)
       if (morphFieldOpacity > 0.01) {
         const mAlpha = morphFieldOpacity;
         const maxR = Math.hypot(w * 0.5, h);
@@ -137,7 +155,6 @@
         }
         ctx.restore();
 
-        // 3D-warped undulating shimmer dots across the entire screen
         const spacing = 36;
         const cols = Math.ceil(w / spacing) + 1;
         const rows = Math.ceil(h / spacing) + 1;
@@ -165,10 +182,7 @@
         }
       }
 
-      // 2. Organic Wabbling Top-Edge Aura (translated from the original organic orb to the top edge)
       const wobble = 11 + (mode === "thinking" ? 6 : 2);
-
-      // Outer diffused mist layer
       ctx.save();
       ctx.filter = "blur(18px)";
       traceTopBlob(ox, camY, w * 0.44, 56, t * 0.9, 0.0, wobble * 1.2);
@@ -179,7 +193,6 @@
       ctx.fillStyle = gOuter; ctx.fill();
       ctx.restore();
 
-      // Counter-morphing liquid plasma body
       ctx.save();
       ctx.filter = "blur(10px)";
       ctx.globalCompositeOperation = "screen";
@@ -190,7 +203,6 @@
       gMid.addColorStop(1, `hsla(${h2}, 90%, 60%, 0)`);
       ctx.fillStyle = gMid; ctx.fill();
 
-      // Bright organic core directly around the punch-hole camera
       traceTopBlob(ox, camY + 6, 56, 26, t * 1.35, 4.1, wobble * 0.55);
       const gCore = ctx.createRadialGradient(ox, camY + 6, 2, ox, camY + 6, 62);
       gCore.addColorStop(0, `rgba(255, 255, 255, ${(0.82 * alpha).toFixed(3)})`);
@@ -204,7 +216,12 @@
 
     window.AuraEffects = {
       setMode(newMode) {
+        const wasIdle = (mode === "idle");
         mode = newMode || "idle";
+        if (wasIdle && mode !== "idle") {
+          sweepProgress = 0.04;
+          currentHue = MODE_HUES[mode] || 152;
+        }
         document.body.className = mode !== "idle" ? `state-${mode}` : "";
         if (mode !== "idle" && !rafId) rafId = requestAnimationFrame(renderLoop);
       }

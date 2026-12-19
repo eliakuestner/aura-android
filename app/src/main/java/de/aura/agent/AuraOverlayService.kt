@@ -29,6 +29,7 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
@@ -51,8 +52,13 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private lateinit var hudParams: WindowManager.LayoutParams
     private lateinit var cameraTriggerView: View
     private lateinit var cameraTriggerParams: WindowManager.LayoutParams
-    private lateinit var stopButtonView: TextView
-    private lateinit var stopButtonParams: WindowManager.LayoutParams
+
+    private lateinit var thoughtContainer: LinearLayout
+    private lateinit var thoughtCardBg: GradientDrawable
+    private lateinit var thoughtStepBadge: TextView
+    private lateinit var thoughtTextView: TextView
+    private lateinit var thoughtParams: WindowManager.LayoutParams
+
     private lateinit var engine: AuraAgentEngine
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -83,7 +89,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         val dp = resources.displayMetrics.density
 
-        // WINDOW A: Fullscreen Organic Aura + 3D Morphing Field + Edge Glow (100% touch-through)
+        // WINDOW A: Fullscreen Organic Sweep + Top-Edge Aura + 3D Morph + Edge Glow (100% touch-through)
         effectsWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -108,7 +114,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: HUD (Prompt Top, Thought Pill & Result Bottom) — stays active & 100% touch-through when idle/acting
+        // WINDOW B: Interactive HUD WebView (Prompt Pill, Result Card + Follow-Up, Confirm/Continue)
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -135,7 +141,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(hudWebView, hudParams)
 
-        // WINDOW C: Invisible Punch-Hole Camera Trigger (76x52dp, alpha=1 so Android always dispatches touch)
+        // WINDOW C: Invisible Punch-Hole Camera Trigger (76x52dp)
         cameraTriggerView = View(this).apply {
             setBackgroundColor(Color.argb(1, 0, 0, 0))
             setOnClickListener { evalHud("window.AuraUI && window.AuraUI.onCameraTap();") }
@@ -158,39 +164,118 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(cameraTriggerView, cameraTriggerParams)
 
-        // WINDOW D: Dedicated Red Circular Stop Button (✕) — only visible while agent is running
-        val circleBg = GradientDrawable().apply {
+        // WINDOW D: Native Opaque Frosted-Glass Thought Pill + Centered Red Stop Circle (✕) Above
+        buildNativeThoughtWindow(overlayType, dp)
+
+        AuraAccessibilityService.dodgeOverlayCallback = { dodgeToTop ->
+            mainHandler.post {
+                if (thoughtContainer.visibility == View.VISIBLE) {
+                    thoughtParams.gravity = if (dodgeToTop) {
+                        Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    } else {
+                        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    }
+                    thoughtParams.y = if (dodgeToTop) (56 * dp).toInt() else (46 * dp).toInt()
+                    try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun buildNativeThoughtWindow(overlayType: Int, dp: Float) {
+        thoughtContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = View.GONE
+            setPadding((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt())
+        }
+
+        val stopCircleBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#EF4444"))
             setStroke((1.5f * dp).toInt(), Color.parseColor("#FCA5A5"))
         }
-        stopButtonView = TextView(this).apply {
+        val stopSize = (42 * dp).toInt()
+        val stopBtn = TextView(this).apply {
             text = "✕"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = circleBg
-            elevation = 10 * dp
-            visibility = View.GONE
+            background = stopCircleBg
+            elevation = 8 * dp
+            layoutParams = LinearLayout.LayoutParams(stopSize, stopSize).apply {
+                bottomMargin = (10 * dp).toInt()
+            }
             setOnClickListener { engine.stop(silent = false) }
         }
-        val stopSize = (42 * dp).toInt()
-        stopButtonParams = WindowManager.LayoutParams(
-            stopSize,
-            stopSize,
+        thoughtContainer.addView(stopBtn)
+
+        thoughtCardBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 22 * dp
+            setColor(Color.parseColor("#F50E1017"))
+            setStroke((1.2f * dp).toInt(), Color.parseColor("#6638BDF8"))
+        }
+        val cardRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            background = thoughtCardBg
+            elevation = 10 * dp
+            setPadding((16 * dp).toInt(), (14 * dp).toInt(), (16 * dp).toInt(), (14 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        thoughtStepBadge = TextView(this).apply {
+            text = "#1"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = (10 * dp).toInt()
+                topMargin = (2 * dp).toInt()
+            }
+        }
+
+        thoughtTextView = TextView(this).apply {
+            text = "Ich schaue mir deine Anfrage an…"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setLineSpacing(2 * dp, 1.12f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        cardRow.addView(thoughtStepBadge)
+        cardRow.addView(thoughtTextView)
+        thoughtContainer.addView(cardRow)
+
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0)
+
+        thoughtParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            flags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            x = (22 * dp).toInt()
-            y = (62 * dp).toInt()
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (46 * dp).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurBehindRadius = (26 * dp).toInt()
+            }
         }
-        windowManager.addView(stopButtonView, stopButtonParams)
+        windowManager.addView(thoughtContainer, thoughtParams)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -198,10 +283,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        AuraAccessibilityService.dodgeOverlayCallback = null
         engine.stop(silent = true)
         speechRecognizer?.destroy()
         tts?.shutdown()
-        try { windowManager.removeView(stopButtonView) } catch (_: Exception) {}
+        try { windowManager.removeView(thoughtContainer) } catch (_: Exception) {}
         try { windowManager.removeView(cameraTriggerView) } catch (_: Exception) {}
         try { windowManager.removeView(hudWebView) } catch (_: Exception) {}
         try { windowManager.removeView(effectsWebView) } catch (_: Exception) {}
@@ -246,21 +332,34 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
     }
 
-    override fun onHudUpdate(running: Boolean, round: Int, maxRounds: Int, message: String, phase: String) {
+    override fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String) {
+        val isThinking = running && (phase == "thinking" || phase == "verifying")
         val effectMode = when {
             !running -> "idle"
-            phase == "thinking" || phase == "verifying" -> "thinking"
+            isThinking -> "thinking"
             else -> "acting"
         }
+        val dp = resources.displayMetrics.density
         mainHandler.post {
-            stopButtonView.visibility = if (running) View.VISIBLE else View.GONE
+            if (running) {
+                thoughtContainer.visibility = View.VISIBLE
+                thoughtStepBadge.text = if (isThinking) "••• #$round" else "#$round"
+                thoughtStepBadge.setTextColor(Color.parseColor(if (isThinking) "#C4B5FD" else "#7DD3FC"))
+                thoughtCardBg.setStroke((1.2f * dp).toInt(), Color.parseColor(if (isThinking) "#88A78BFA" else "#8838BDF8"))
+                if (message.isNotBlank()) thoughtTextView.text = message
+            } else {
+                thoughtContainer.visibility = View.GONE
+                thoughtParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                thoughtParams.y = (46 * dp).toInt()
+                try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
+            }
         }
         setEffectsMode(effectMode)
-        evalHud("window.AuraUI && window.AuraUI.setRunning($running, $round, $maxRounds, ${JSONObject.quote(message)}, ${JSONObject.quote(phase)});")
+        evalHud("window.AuraUI && window.AuraUI.setRunning($running);")
     }
 
     override fun onResult(text: String, speak: Boolean) {
-        mainHandler.post { stopButtonView.visibility = View.GONE }
+        mainHandler.post { thoughtContainer.visibility = View.GONE }
         setEffectsMode("idle")
         evalHud("window.AuraUI && window.AuraUI.showResult(${JSONObject.quote(text)});")
         if (speak) tts?.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "aura_res")
@@ -332,6 +431,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         @JavascriptInterface fun setOverlayMode(visible: Boolean, needsInput: Boolean, needsTouch: Boolean) =
             updateOverlayBounds(visible, needsInput, needsTouch)
         @JavascriptInterface fun startAgent(goal: String) = engine.start(goal)
+        @JavascriptInterface fun startFollowUp(goal: String) = engine.startFollowUp(goal)
         @JavascriptInterface fun stopAgent() = engine.stop(silent = false)
         @JavascriptInterface fun resolveConfirm(allowed: Boolean) = engine.resolveConfirm(allowed)
         @JavascriptInterface fun resolveContinue(wantsMore: Boolean) = engine.resolveContinue(wantsMore)
@@ -354,7 +454,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v1.0.2 bereit")
+            .setContentTitle("AURA v1.1 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
