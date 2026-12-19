@@ -1,8 +1,8 @@
-# AURA Android Agent (v0.6.2-android)
+# AURA Android Agent v0.7.2 (Material You 3 Expressive)
 
-Nativer Android-Port der AURA Browser-Erweiterung mit identischem HTML/Canvas-Overlay (60fps Liquid Orb, Glass Prompt-Pille, Live Thought Box, Safety-Guard & Result Card) + Android AccessibilityService für UI-Struktur, Vision-Screenshots und Gestensteuerung.
-
-## APK in 2 Minuten bauen (GitHub Actions)
-1. Entpacke `aura-android-v2.zip` und pushe den Inhalt in ein neues (gerne privates) GitHub-Repository.
-2. Öffne im Repo den Tab **Actions** → der Workflow **Build AURA Android APK** baut automatisch `app-debug.apk`.
-3. Lade das Artifact **AURA-Android-APK** herunter und installiere es auf deinem Galaxy S23.
+Nativer Android-Port von AURA v0.7.2 mit:
+- Organischem, amorphem 60fps-Orb (ohne harte Kreisgrenzen) + gefixtem Tastatur-Overlay
+- Material 3 Expressive / Material You Dynamic Color App-Design (übernimmt automatisch deine Android-Wallpaper-Farben)
+- Dual-Pool-Rotation (gemini-3.5-flash-lite + gemini-3.1-flash-lite mit 60s RPM-Tracker)
+- 0-API-Call Fast-Paths (Google Maps inkl. Session-Memory, YouTube, Google-Suche)
+- Snapshot-Diffing & Effect-Sensor mit 2-Runden-Cooldown ({BLOCKED})

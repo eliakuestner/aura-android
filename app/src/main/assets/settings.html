@@ -3,97 +3,279 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA Android</title>
+  <title>AURA</title>
   <style>
+    :root {
+      --md-bg: #111318;
+      --md-surface: #1B1F27;
+      --md-surface-high: #252A34;
+      --md-primary: #A8C7FA;
+      --md-on-primary: #062E6F;
+      --md-primary-container: #0842A0;
+      --md-on-primary-container: #D3E3FD;
+      --md-secondary-container: #2E3543;
+      --md-on-secondary-container: #D8E2F3;
+      --md-text: #E2E2E9;
+      --md-text-muted: #9BA3B4;
+      --md-outline: rgba(255, 255, 255, 0.10);
+      --md-ok-bg: rgba(110, 231, 183, 0.16);
+      --md-ok-fg: #6EE7B7;
+      --md-err-bg: rgba(252, 165, 165, 0.14);
+      --md-err-fg: #FCA5A5;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-    body { background: #111113; color: #FAFAFA; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Roboto", sans-serif; min-height: 100vh; }
-    .wrap { max-width: 480px; margin: 0 auto; padding: 20px 18px 36px; display: flex; flex-direction: column; gap: 16px; }
-    .header { display: flex; align-items: center; justify-content: space-between; }
-    .identity { display: flex; align-items: center; gap: 12px; }
-    .mini-orb { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, #FFFFFF 0%, #BAE6FD 28%, #38BDF8 62%, #0284C7 100%); box-shadow: 0 0 16px rgba(56,189,248,0.55), inset 0 1px 3px rgba(255,255,255,0.8); }
-    h1 { font-size: 17px; font-weight: 650; letter-spacing: 0.02em; line-height: 1.1; }
-    .ver { font-size: 11.5px; color: #71717A; }
-    .hero-btn { width: 100%; height: 48px; border-radius: 14px; border: none; background: linear-gradient(135deg, #38BDF8 0%, #0284C7 100%); color: #FFFFFF; font-size: 14.5px; font-weight: 650; box-shadow: 0 10px 28px rgba(14,165,233,0.32); }
-    .hero-btn.running { background: #27272A; color: #FCA5A5; box-shadow: none; border: 1px solid rgba(252,165,165,0.25); }
-    .card { padding: 14px; border-radius: 14px; background: #18181B; border: 1px solid #27272A; display: flex; flex-direction: column; gap: 12px; }
-    .perm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .perm-info { display: flex; flex-direction: column; gap: 2px; }
-    .perm-title { font-size: 13px; font-weight: 550; color: #F4F4F5; }
-    .perm-sub { font-size: 11.5px; color: #A1A1AA; }
-    .pill-btn { padding: 7px 12px; border-radius: 999px; border: none; background: #27272A; color: #FAFAFA; font-size: 11.5px; font-weight: 600; flex-shrink: 0; }
-    .pill-btn.ok { background: rgba(16,185,129,0.16); color: #6EE7B7; }
-    .section { display: flex; flex-direction: column; gap: 12px; }
-    .row-2 { display: flex; gap: 10px; }
+    body {
+      background: var(--md-bg);
+      color: var(--md-text);
+      font-family: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 24px 18px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    /* Expressive M3 Top App Header */
+    .top-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 2px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand-orb {
+      width: 40px; height: 40px; border-radius: 50%;
+      background: radial-gradient(circle at 32% 28%, #FFFFFF 0%, #BAE6FD 28%, var(--md-primary) 65%, #0284C7 100%);
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.38);
+    }
+    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+    .chip-ver {
+      display: inline-block; margin-top: 3px; padding: 3px 10px; border-radius: 999px;
+      background: var(--md-secondary-container); color: var(--md-on-secondary-container);
+      font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+    }
+
+    /* Expressive M3 Extended FAB Hero Button */
+    .hero-btn {
+      width: 100%; height: 58px; border-radius: 28px; border: none;
+      background: var(--md-primary); color: var(--md-on-primary);
+      font-size: 16px; font-weight: 700; letter-spacing: 0.01em;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), border-radius 0.2s ease;
+    }
+    .hero-btn:active { transform: scale(0.97); border-radius: 18px; }
+    .hero-btn.running {
+      background: var(--md-err-bg); color: var(--md-err-fg);
+      border: 1px solid rgba(252, 165, 165, 0.28); box-shadow: none;
+    }
+
+    /* M3 Expressive Tonal Cards */
+    .m3-card {
+      padding: 18px; border-radius: 28px;
+      background: var(--md-surface);
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .card-title {
+      font-size: 12px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--md-primary);
+    }
+    .perm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .perm-info { display: flex; flex-direction: column; gap: 3px; }
+    .perm-title { font-size: 15px; font-weight: 600; color: var(--md-text); }
+    .perm-sub { font-size: 12.5px; color: var(--md-text-muted); }
+    .tonal-pill {
+      padding: 9px 16px; border-radius: 999px; border: none;
+      background: var(--md-secondary-container); color: var(--md-on-secondary-container);
+      font-size: 12.5px; font-weight: 650; flex-shrink: 0;
+    }
+    .tonal-pill.ok { background: var(--md-ok-bg); color: var(--md-ok-fg); }
+
+    .row-2 { display: flex; gap: 12px; }
     .row-2 .field { flex: 1; min-width: 0; }
-    .row-2 .field.small { flex: 0 0 96px; }
-    .field { display: flex; flex-direction: column; gap: 6px; }
-    .label { font-size: 11.5px; font-weight: 500; color: #A1A1AA; }
-    input[type="password"], input[type="number"], select { width: 100%; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid #27272A; background: #18181B; color: #FAFAFA; font-size: 13px; font-family: inherit; outline: none; }
-    .switch-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #E4E4E7; }
+    .row-2 .field.small { flex: 0 0 104px; }
+    .field { display: flex; flex-direction: column; gap: 7px; }
+    .label { font-size: 12.5px; font-weight: 500; color: var(--md-text-muted); padding-left: 4px; }
+    input[type="password"], input[type="number"], select {
+      width: 100%; height: 48px; padding: 0 16px; border-radius: 16px;
+      border: 1px solid var(--md-outline); background: var(--md-surface-high);
+      color: var(--md-text); font-size: 14px; font-family: inherit; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--md-primary); }
+
+    /* M3 Expressive Switches */
+    .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .switch-label { display: flex; flex-direction: column; gap: 2px; }
+    .switch-title { font-size: 14.5px; font-weight: 500; color: var(--md-text); }
+    .switch-sub { font-size: 12px; color: var(--md-text-muted); }
     .switch-row input { display: none; }
-    .slider { position: relative; width: 38px; height: 22px; border-radius: 999px; background: #3F3F46; transition: background 0.2s ease; flex-shrink: 0; }
-    .slider::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #FAFAFA; transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
-    .switch-row input:checked + .slider { background: #FAFAFA; }
-    .switch-row input:checked + .slider::after { background: #111113; transform: translateX(16px); }
-    .actions { display: flex; gap: 10px; }
-    .btn { flex: 1; height: 42px; border-radius: 12px; border: none; font-size: 13px; font-weight: 600; font-family: inherit; }
-    .btn.primary { background: #FAFAFA; color: #09090B; }
-    .btn.secondary { background: #222226; color: #E4E4E7; }
-    .ghost-btn { width: 100%; padding: 10px 12px; border-radius: 10px; border: none; background: #222226; color: #E4E4E7; font-size: 12px; font-weight: 500; }
-    .status-msg { min-height: 18px; font-size: 12px; color: #A1A1AA; text-align: center; }
+    .m3-switch {
+      position: relative; width: 52px; height: 32px; border-radius: 999px;
+      background: var(--md-surface-high); border: 2px solid var(--md-text-muted);
+      transition: all 0.2s cubic-bezier(0.2, 0, 0, 1); flex-shrink: 0;
+    }
+    .m3-switch::after {
+      content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px;
+      border-radius: 50%; background: var(--md-text-muted);
+      transition: all 0.22s cubic-bezier(0.2, 0, 0, 1);
+    }
+    .switch-row input:checked + .m3-switch {
+      background: var(--md-primary); border-color: var(--md-primary);
+    }
+    .switch-row input:checked + .m3-switch::after {
+      width: 24px; height: 24px; top: 2px; left: 2px;
+      background: var(--md-on-primary); transform: translateX(20px);
+    }
+
+    .quota-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .q-chip {
+      padding: 6px 12px; border-radius: 12px; background: var(--md-surface-high);
+      font-size: 12px; font-weight: 500; color: var(--md-text-muted);
+    }
+    .q-chip b { color: var(--md-text); }
+
+    .actions { display: flex; gap: 12px; }
+    .btn {
+      flex: 1; height: 48px; border-radius: 999px; border: none;
+      font-size: 14px; font-weight: 650; font-family: inherit;
+    }
+    .btn.primary { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+    .btn.secondary { background: var(--md-surface-high); color: var(--md-text); }
+    .status-msg { min-height: 20px; font-size: 13px; color: var(--md-primary); text-align: center; font-weight: 500; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header class="header">
-      <div class="identity">
-        <div class="mini-orb"></div>
-        <div><h1>AURA</h1><span class="ver">v0.6.2 · Android Agent</span></div>
+    <header class="top-header">
+      <div class="brand">
+        <div class="brand-orb"></div>
+        <div>
+          <h1>AURA</h1>
+          <span class="chip-ver">v0.7.2 · Material You 3</span>
+        </div>
       </div>
     </header>
+
     <button id="btn-toggle-overlay" class="hero-btn" type="button">AURA Overlay starten</button>
-    <section class="card">
+
+    <section class="m3-card">
+      <span class="card-title">Berechtigungen</span>
       <div class="perm-row">
-        <div class="perm-info"><span class="perm-title">Über anderen Apps einblenden</span><span class="perm-sub">Für die schwebende Agent-Bubble</span></div>
-        <button id="perm-overlay" class="pill-btn" type="button">Aktivieren</button>
+        <div class="perm-info">
+          <span class="perm-title">Über Apps einblenden</span>
+          <span class="perm-sub">Schwebender organischer Orb</span>
+        </div>
+        <button id="perm-overlay" class="tonal-pill" type="button">Aktivieren</button>
       </div>
       <div class="perm-row">
-        <div class="perm-info"><span class="perm-title">Bedienungshilfe (Screen Agent)</span><span class="perm-sub">Liest UI-Struktur & steuert Apps</span></div>
-        <button id="perm-a11y" class="pill-btn" type="button">Aktivieren</button>
+        <div class="perm-info">
+          <span class="perm-title">Screen Agent (Bedienungshilfe)</span>
+          <span class="perm-sub">UI-Struktur, Vision & Gesten</span>
+        </div>
+        <button id="perm-a11y" class="tonal-pill" type="button">Aktivieren</button>
       </div>
     </section>
-    <section class="section">
-      <label class="field"><span class="label">Gemini API-Key</span><input id="cfg-apikey" type="password" placeholder="AIzaSy..." autocomplete="off"></label>
+
+    <section class="m3-card">
+      <span class="card-title">Gemini Engine</span>
+      <label class="field">
+        <span class="label">Gemini API-Key</span>
+        <input id="cfg-apikey" type="password" placeholder="AIzaSy..." autocomplete="off">
+      </label>
       <div class="row-2">
-        <label class="field"><span class="label">Modell</span>
+        <label class="field">
+          <span class="label">Standard-Modell</span>
           <select id="cfg-model">
             <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
-            <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
             <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
           </select>
         </label>
-        <label class="field small"><span class="label">Max. Runden</span><input id="cfg-maxrounds" type="number" min="3" max="25" value="10"></label>
+        <label class="field small">
+          <span class="label">Max. Runden</span>
+          <input id="cfg-maxrounds" type="number" min="3" max="25" value="10">
+        </label>
       </div>
     </section>
-    <section class="card">
-      <label class="switch-row"><span>Auto-Routing (Speed-First)</span><input id="cfg-autoroute" type="checkbox" checked><span class="slider"></span></label>
-      <label class="switch-row"><span>Vision-Screenshots mitsenden</span><input id="cfg-vision" type="checkbox" checked><span class="slider"></span></label>
-      <label class="switch-row"><span>Sprachausgabe (TTS Kurzansagen)</span><input id="cfg-tts" type="checkbox"><span class="slider"></span></label>
-      <label class="switch-row"><span>Bestätigung bei kritischen Klicks</span><input id="cfg-safety" type="checkbox" checked><span class="slider"></span></label>
+
+    <section class="m3-card">
+      <span class="card-title">Steuerung & Intelligenz</span>
+      <label class="switch-row">
+        <div class="switch-label">
+          <span class="switch-title">Dual-Pool Auto-Routing</span>
+          <span class="switch-sub">Rotiert 3.5-Lite + 3.1-Lite (30 RPM)</span>
+        </div>
+        <input id="cfg-autoroute" type="checkbox" checked>
+        <span class="m3-switch"></span>
+      </label>
+      <label class="switch-row">
+        <div class="switch-label">
+          <span class="switch-title">Vision-Screenshots</span>
+          <span class="switch-sub">Sendet kompakten Screen-Snapshot mit</span>
+        </div>
+        <input id="cfg-vision" type="checkbox" checked>
+        <span class="m3-switch"></span>
+      </label>
+      <label class="switch-row">
+        <div class="switch-label">
+          <span class="switch-title">Sprachausgabe (TTS)</span>
+          <span class="switch-sub">Liest Endergebnisse kurz vor</span>
+        </div>
+        <input id="cfg-tts" type="checkbox">
+        <span class="m3-switch"></span>
+      </label>
+      <label class="switch-row">
+        <div class="switch-label">
+          <span class="switch-title">Safety-Guard</span>
+          <span class="switch-sub">Bestätigung vor Senden, Kaufen, Löschen</span>
+        </div>
+        <input id="cfg-safety" type="checkbox" checked>
+        <span class="m3-switch"></span>
+      </label>
     </section>
-    <section class="section">
-      <div id="quota-info" style="font-size:11.5px;color:#A1A1AA;">Tageskontingent lädt...</div>
-      <button id="btn-clear-mem" class="ghost-btn" type="button">Session-Memory zurücksetzen</button>
+
+    <section class="m3-card">
+      <span class="card-title">Tageskontingent & Memory</span>
+      <div class="quota-chips">
+        <span class="q-chip">3.5-Lite: <b id="q-35">0/500</b></span>
+        <span class="q-chip">3.1-Lite: <b id="q-31">0/500</b></span>
+        <span class="q-chip">H4: <b id="q-h4">0/20</b></span>
+        <span class="q-chip">Memory: <b id="q-mem">0</b></span>
+      </div>
+      <button id="btn-clear-mem" class="btn secondary" type="button" style="height:40px;font-size:13px;">Session-Memory leeren</button>
     </section>
+
     <div class="actions">
-      <button id="btn-test" class="btn secondary" type="button">Verbindung testen</button>
+      <button id="btn-test" class="btn secondary" type="button">Testen</button>
       <button id="btn-save" class="btn primary" type="button">Speichern</button>
     </div>
+
     <div id="status-msg" class="status-msg"></div>
   </div>
+
   <script>
     const $ = (s) => document.querySelector(s);
     const statusMsg = $("#status-msg"), btnOverlay = $("#btn-toggle-overlay");
+
+    function applyDynamicTheme() {
+      if (!window.SettingsBridge || !window.SettingsBridge.getDynamicColorsJson) return;
+      try {
+        const c = JSON.parse(window.SettingsBridge.getDynamicColorsJson());
+        const r = document.documentElement.style;
+        if (c.bg) r.setProperty("--md-bg", c.bg);
+        if (c.surface) r.setProperty("--md-surface", c.surface);
+        if (c.surfaceHigh) r.setProperty("--md-surface-high", c.surfaceHigh);
+        if (c.primary) r.setProperty("--md-primary", c.primary);
+        if (c.onPrimary) r.setProperty("--md-on-primary", c.onPrimary);
+        if (c.primaryContainer) r.setProperty("--md-primary-container", c.primaryContainer);
+        if (c.onPrimaryContainer) r.setProperty("--md-on-primary-container", c.onPrimaryContainer);
+      } catch (_) {}
+    }
+
     function readConfig() {
       return {
         apiKey: $("#cfg-apikey").value.trim(), model: $("#cfg-model").value,
@@ -102,26 +284,59 @@
         ttsEnabled: $("#cfg-tts").checked, safetyGuard: $("#cfg-safety").checked
       };
     }
+
     function refreshAll() {
+      applyDynamicTheme();
       if (!window.SettingsBridge) return;
       const cfg = JSON.parse(window.SettingsBridge.getConfigJson());
-      $("#cfg-apikey").value = cfg.apiKey || ""; $("#cfg-model").value = cfg.model || "gemini-3.5-flash-lite";
-      $("#cfg-maxrounds").value = cfg.maxRounds || 10; $("#cfg-autoroute").checked = cfg.autoRouting !== false;
-      $("#cfg-vision").checked = cfg.visionEnabled !== false; $("#cfg-tts").checked = cfg.ttsEnabled === true;
+      $("#cfg-apikey").value = cfg.apiKey || "";
+      $("#cfg-model").value = cfg.model || "gemini-3.5-flash-lite";
+      $("#cfg-maxrounds").value = cfg.maxRounds || 10;
+      $("#cfg-autoroute").checked = cfg.autoRouting !== false;
+      $("#cfg-vision").checked = cfg.visionEnabled !== false;
+      $("#cfg-tts").checked = cfg.ttsEnabled === true;
       $("#cfg-safety").checked = cfg.safetyGuard !== false;
+
       const st = JSON.parse(window.SettingsBridge.getStatusJson());
-      const pOv = $("#perm-overlay"); pOv.textContent = st.hasOverlay ? "Aktiv ✓" : "Aktivieren"; pOv.classList.toggle("ok", !!st.hasOverlay);
-      const pA11y = $("#perm-a11y"); pA11y.textContent = st.hasAccessibility ? "Aktiv ✓" : "Aktivieren"; pA11y.classList.toggle("ok", !!st.hasAccessibility);
+      const pOv = $("#perm-overlay");
+      pOv.textContent = st.hasOverlay ? "Aktiv ✓" : "Aktivieren";
+      pOv.classList.toggle("ok", !!st.hasOverlay);
+
+      const pA11y = $("#perm-a11y");
+      pA11y.textContent = st.hasAccessibility ? "Aktiv ✓" : "Aktivieren";
+      pA11y.classList.toggle("ok", !!st.hasAccessibility);
+
       btnOverlay.textContent = st.overlayRunning ? "AURA Overlay beenden" : "AURA Overlay starten";
       btnOverlay.classList.toggle("running", !!st.overlayRunning);
-      $("#quota-info").textContent = `Heute: Hydrogen ${st.hydrogenCount}/20 · Flash-Lite ${st.flashCount}/500 · Memory: ${st.memoryCount}`;
+
+      $("#q-35").textContent = `${st.flash35Count || 0}/500`;
+      $("#q-31").textContent = `${st.flash31Count || 0}/500`;
+      $("#q-h4").textContent = `${st.hydrogenCount || 0}/20`;
+      $("#q-mem").textContent = `${st.memoryCount || 0}`;
     }
+
     $("#perm-overlay").addEventListener("click", () => window.SettingsBridge?.requestOverlayPermission());
     $("#perm-a11y").addEventListener("click", () => window.SettingsBridge?.requestAccessibilityPermission());
-    btnOverlay.addEventListener("click", () => { window.SettingsBridge?.saveConfigJson(JSON.stringify(readConfig())); window.SettingsBridge?.toggleOverlay(); setTimeout(refreshAll, 300); });
-    $("#btn-save").addEventListener("click", () => { window.SettingsBridge?.saveConfigJson(JSON.stringify(readConfig())); statusMsg.textContent = "✓ Gespeichert."; });
-    $("#btn-test").addEventListener("click", () => { const cfg = readConfig(); if (!cfg.apiKey) { statusMsg.textContent = "Bitte zuerst einen API-Key eingeben."; return; } statusMsg.textContent = "Teste Verbindung..."; window.SettingsBridge?.testApi(JSON.stringify(cfg)); });
-    $("#btn-clear-mem").addEventListener("click", () => { window.SettingsBridge?.clearMemory(); statusMsg.textContent = "✓ Session-Memory geleert."; refreshAll(); });
+    btnOverlay.addEventListener("click", () => {
+      window.SettingsBridge?.saveConfigJson(JSON.stringify(readConfig()));
+      window.SettingsBridge?.toggleOverlay();
+      setTimeout(refreshAll, 300);
+    });
+    $("#btn-save").addEventListener("click", () => {
+      window.SettingsBridge?.saveConfigJson(JSON.stringify(readConfig()));
+      statusMsg.textContent = "✓ Gespeichert.";
+    });
+    $("#btn-test").addEventListener("click", () => {
+      const cfg = readConfig();
+      if (!cfg.apiKey) { statusMsg.textContent = "Bitte zuerst einen API-Key eingeben."; return; }
+      statusMsg.textContent = "Teste Verbindung...";
+      window.SettingsBridge?.testApi(JSON.stringify(cfg));
+    });
+    $("#btn-clear-mem").addEventListener("click", () => {
+      window.SettingsBridge?.clearMemory();
+      statusMsg.textContent = "✓ Session-Memory geleert.";
+      refreshAll();
+    });
     window.onApiTestResult = (ok, msg) => { statusMsg.textContent = ok ? `✓ ${msg}` : `✕ ${msg}`; };
     window.onAppResume = refreshAll;
     refreshAll();

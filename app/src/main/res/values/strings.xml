@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">AURA</string>
     <string name="accessibility_service_label">AURA Screen Agent</string>
-    <string name="accessibility_service_description">Ermöglicht AURA, die Struktur von Apps und dem Startbildschirm zu lesen, optional Screenshots für Vision zu erstellen und Tipp-/Wischgesten für dich auszuführen.</string>
+    <string name="accessibility_service_description">Ermöglicht AURA, die UI-Struktur von Apps und dem Startbildschirm zu lesen, optional Screenshots für Vision zu erstellen und Tipp-/Wischgesten für dich auszuführen.</string>
 </resources>

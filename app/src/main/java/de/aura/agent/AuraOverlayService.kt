@@ -81,14 +81,14 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
         val dp = resources.displayMetrics.density
         layoutParams = WindowManager.LayoutParams(
-            (84 * dp).toInt(),
-            (84 * dp).toInt(),
+            (96 * dp).toInt(),
+            (96 * dp).toInt(),
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (6 * dp).toInt()
+            y = (4 * dp).toInt()
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
 
@@ -120,8 +120,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 layoutParams.width = WindowManager.LayoutParams.MATCH_PARENT
                 layoutParams.height = (380 * dp).toInt()
             } else {
-                layoutParams.width = (84 * dp).toInt()
-                layoutParams.height = (84 * dp).toInt()
+                layoutParams.width = (96 * dp).toInt()
+                layoutParams.height = (96 * dp).toInt()
             }
             layoutParams.flags = if (needsInput) {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -140,7 +140,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     }
 
     override fun onHudUpdate(running: Boolean, round: Int, maxRounds: Int, message: String, phase: String) {
-        evalJs("window.AuraUI && window.AuraUI.setRunning($running, $round,$maxRounds, ${JSONObject.quote(message)},${JSONObject.quote(phase)});")
+        evalJs("window.AuraUI && window.AuraUI.setRunning($running, $round, $maxRounds, ${JSONObject.quote(message)}, ${JSONObject.quote(phase)});")
     }
 
     override fun onResult(text: String, speak: Boolean) {
@@ -149,7 +149,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     }
 
     override fun onToast(text: String, type: String) {
-        evalJs("window.AuraUI && window.AuraUI.showToast(${JSONObject.quote(text)},${JSONObject.quote(type)});")
+        evalJs("window.AuraUI && window.AuraUI.showToast(${JSONObject.quote(text)}, ${JSONObject.quote(type)});")
     }
 
     override fun onAskConfirm(label: String) {
@@ -215,8 +215,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA Agent aktiv")
-            .setContentText("Tippe auf die schwebende Bubble, um einen Auftrag zu starten.")
+            .setContentTitle("AURA v0.7.2 aktiv")
+            .setContentText("Tippe auf den schwebenden Orb, um einen Auftrag zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)

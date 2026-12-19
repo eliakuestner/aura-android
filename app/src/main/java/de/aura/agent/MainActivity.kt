@@ -57,21 +57,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun colorHex(resId: Int): String {
+        val c = ContextCompat.getColor(this, resId) and 0xFFFFFF
+        return String.format("#%06X", c)
+    }
+
     inner class SettingsBridge {
+        @JavascriptInterface
+        fun getDynamicColorsJson(): String {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "{}"
+            return try {
+                JSONObject().apply {
+                    put("bg", colorHex(android.R.color.system_neutral1_900))
+                    put("surface", colorHex(android.R.color.system_neutral1_800))
+                    put("surfaceHigh", colorHex(android.R.color.system_neutral2_800))
+                    put("primary", colorHex(android.R.color.system_accent1_200))
+                    put("onPrimary", colorHex(android.R.color.system_accent1_800))
+                    put("primaryContainer", colorHex(android.R.color.system_accent1_700))
+                    put("onPrimaryContainer", colorHex(android.R.color.system_accent1_100))
+                }.toString()
+            } catch (_: Exception) {
+                "{}"
+            }
+        }
+
         @JavascriptInterface fun getConfigJson(): String = AuraStorage.configToJson(AuraStorage.loadConfig(this@MainActivity))
         @JavascriptInterface fun saveConfigJson(json: String) = AuraStorage.saveConfig(this@MainActivity, AuraStorage.configFromJson(json))
-        @JavascriptInterface fun getStatusJson(): String {
+
+        @JavascriptInterface
+        fun getStatusJson(): String {
             val counts = AuraStorage.getQuotaCounts(this@MainActivity)
             val mem = AuraStorage.getSessionMemory(this@MainActivity)
             return JSONObject().apply {
                 put("hasOverlay", Settings.canDrawOverlays(this@MainActivity))
                 put("hasAccessibility", AuraAccessibilityService.instance != null)
                 put("overlayRunning", AuraOverlayService.isRunning)
+                put("flash35Count", counts["gemini-3.5-flash-lite"] ?: 0)
+                put("flash31Count", counts["gemini-3.1-flash-lite"] ?: 0)
                 put("hydrogenCount", counts["gemini-4-hydrogen"] ?: 0)
-                put("flashCount", counts["gemini-3.5-flash-lite"] ?: 0)
                 put("memoryCount", mem.size)
             }.toString()
         }
+
         @JavascriptInterface fun requestOverlayPermission() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }

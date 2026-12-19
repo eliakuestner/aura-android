@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA Overlay</title>
+  <title>AURA Overlay v0.7.2</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -15,7 +15,7 @@
     .root { position: fixed; inset: 0; pointer-events: none; }
     .edge-glow {
       position: fixed; inset: 0; opacity: 0; pointer-events: none;
-      transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1);
       box-shadow: inset 0 0 18px rgba(186,230,253,0.58), inset 0 0 54px rgba(56,189,248,0.42), inset 0 0 110px rgba(14,165,233,0.24);
       animation: edgeBreathe 2.8s ease-in-out infinite;
     }
@@ -29,40 +29,49 @@
       display: flex; flex-direction: column; align-items: center; gap: 12px;
       pointer-events: none; width: 100vw; padding: 0 14px;
     }
+    /* v0.7.2 Amorphous Organic Orb Button (62px, no circular clipping) */
     .orb-button {
-      position: relative; width: 54px; height: 54px; border-radius: 50%;
-      border: none; padding: 0; background: transparent; pointer-events: auto;
-      outline: none; touch-action: none; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      position: relative; width: 62px; height: 62px;
+      border: none; padding: 0; background: transparent; overflow: visible;
+      pointer-events: auto; outline: none; touch-action: none;
+      transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .orb-button:active { transform: scale(0.92); }
     .orb-aura {
-      position: absolute; inset: -8px; border-radius: 50%;
-      background: radial-gradient(circle, rgba(125,211,252,0.45) 0%, rgba(56,189,248,0.16) 52%, transparent 74%);
-      filter: blur(8px); pointer-events: none; animation: auraBreathe 4.2s ease-in-out infinite;
+      position: absolute; inset: -14px;
+      border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%;
+      background: radial-gradient(ellipse at 45% 45%, rgba(125,211,252,0.44) 0%, rgba(99,102,241,0.22) 48%, transparent 74%);
+      filter: blur(14px); pointer-events: none;
+      animation: auraMorphBreathe 6.5s ease-in-out infinite;
     }
-    .root.running .orb-aura { animation: auraActive 1.35s ease-in-out infinite; }
-    .root.running .orb-sphere { animation: orbActivePulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-    .root.thinking .orb-sphere { animation: orbThinkPulse 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-    @keyframes orbActivePulse {
-      0%, 100% { transform: scale(0.96); box-shadow: 0 10px 28px rgba(56,189,248,0.45), 0 0 0 0 rgba(56,189,248,0.50); }
-      50% { transform: scale(1.12); box-shadow: 0 14px 40px rgba(56,189,248,0.72), 0 0 0 12px rgba(56,189,248,0.0); }
+    .root.running .orb-aura { animation: auraMorphActive 2.2s ease-in-out infinite; }
+    .root.running .orb-sphere { animation: orbOrganicActive 1.8s ease-in-out infinite; }
+    .root.thinking .orb-sphere { animation: orbOrganicThink 1.35s ease-in-out infinite; }
+    @keyframes orbOrganicActive {
+      0%, 100% { transform: scale(0.96) rotate(-2deg); }
+      50% { transform: scale(1.09) rotate(3deg); }
     }
-    @keyframes orbThinkPulse {
-      0%, 100% { transform: scale(0.95); box-shadow: 0 10px 30px rgba(99,102,241,0.50), 0 0 0 0 rgba(125,211,252,0.58); }
-      50% { transform: scale(1.15); box-shadow: 0 16px 44px rgba(167,139,250,0.76), 0 0 0 14px rgba(167,139,250,0.0); }
+    @keyframes orbOrganicThink {
+      0%, 100% { transform: scale(0.95) rotate(-4deg); }
+      50% { transform: scale(1.13) rotate(5deg); }
     }
-    @keyframes auraBreathe { 0%, 100% { transform: scale(0.96); opacity: 0.72; } 50% { transform: scale(1.08); opacity: 1; } }
-    @keyframes auraActive { 0%, 100% { transform: scale(1.0); opacity: 0.78; } 50% { transform: scale(1.42); opacity: 1; } }
+    @keyframes auraMorphBreathe {
+      0%, 100% { transform: scale(0.95) rotate(0deg); opacity: 0.72; border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%; }
+      50% { transform: scale(1.10) rotate(24deg); opacity: 1; border-radius: 56% 44% 46% 54% / 54% 58% 42% 46%; }
+    }
+    @keyframes auraMorphActive {
+      0%, 100% { transform: scale(1.0) rotate(0deg); opacity: 0.78; }
+      50% { transform: scale(1.36) rotate(35deg); opacity: 1; }
+    }
     .orb-sphere {
-      position: relative; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: #0EA5E9;
-      box-shadow: 0 10px 28px rgba(2,132,199,0.34), 0 3px 10px rgba(0,0,0,0.28), inset 0 2px 6px rgba(255,255,255,0.78), inset 0 -5px 12px rgba(3,105,161,0.45);
+      position: relative; width: 100%; height: 100%; overflow: visible; background: transparent;
+      filter: drop-shadow(0 8px 20px rgba(56, 189, 248, 0.34));
     }
-    .orb-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-    .orb-sheen {
-      position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-      background: radial-gradient(ellipse 60% 38% at 34% 22%, rgba(255,255,255,0.76) 0%, rgba(255,255,255,0.14) 52%, transparent 78%),
-                  radial-gradient(circle at 70% 82%, rgba(186,230,253,0.35) 0%, transparent 55%);
+    .orb-canvas {
+      position: absolute; left: -13px; top: -13px; width: 88px; height: 88px;
+      display: block; pointer-events: none;
     }
+
     .prompt-wrap { display: none; width: min(420px, 92vw); pointer-events: auto; animation: cardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
     .prompt-wrap.open { display: block; }
     .prompt-pill {
@@ -117,7 +126,7 @@
     .toast-pill.error { color: #FCA5A5; }
     .toast-pill.success { color: #A7F3D0; }
     .result-card {
-      display: none; flex-direction: column; gap: 12px; width: min(420px, 92vw); max-height: 50vh;
+      display: none; flex-direction: column; gap: 12px; width: min(420px, 92vw); max-height: 46vh;
       padding: 15px 16px; border-radius: 22px; background: rgba(20,20,24,0.94);
       border: 1px solid rgba(255,255,255,0.10); color: #F4F4F5; box-shadow: 0 24px 54px rgba(0,0,0,0.52);
       pointer-events: auto; animation: cardEnter 0.25s cubic-bezier(0.22, 1, 0.36, 1);
@@ -141,7 +150,6 @@
         <div class="orb-aura"></div>
         <div class="orb-sphere">
           <canvas id="orbCanvas" class="orb-canvas"></canvas>
-          <div class="orb-sheen"></div>
         </div>
       </button>
       <div id="promptWrap" class="prompt-wrap">
@@ -210,40 +218,90 @@
 
     let running = false, thinking = false, pillOpen = false, lastResult = "", toastTimer = null;
 
-    const S = 54, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // v0.7.2 Organic Multi-Harmonic Polar-Deformed Bezier Orb (88x88)
+    const S = 88, cx = S / 2, cy = S / 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     orbCanvas.width = S * dpr; orbCanvas.height = S * dpr;
     const ctx = orbCanvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     let orbTime = 0, thinkBlend = 0;
 
+    function traceBlobPath(baseR, t, phaseOffset, wobbleAmp) {
+      const N = 12, pts = [];
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        const deform =
+          Math.sin(a * 2 + t * 1.15 + phaseOffset) * (wobbleAmp * 0.55) +
+          Math.cos(a * 3 - t * 1.45 + phaseOffset * 1.7) * (wobbleAmp * 0.35) +
+          Math.sin(a * 5 + t * 0.85 - phaseOffset) * (wobbleAmp * 0.18);
+        const r = baseR + deform;
+        pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+      }
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const p0 = pts[(i - 1 + N) % N], p1 = pts[i], p2 = pts[(i + 1) % N], p3 = pts[(i + 2) % N];
+        if (i === 0) ctx.moveTo(p1.x, p1.y);
+        ctx.bezierCurveTo(
+          p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
+          p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
+          p2.x, p2.y
+        );
+      }
+      ctx.closePath();
+    }
+
     function drawOrb() {
       thinkBlend += ((thinking ? 1 : 0) - thinkBlend) * 0.06;
-      orbTime += 0.018 + (running ? 0.022 : 0) + thinkBlend * 0.068;
-      const t = orbTime, cx = S / 2, cy = S / 2;
-      const hueShift = thinkBlend * (Math.sin(t * 0.9) * 48 + 38);
-      const baseHue1 = Math.round(199 + hueShift), baseHue2 = Math.round(204 + hueShift * 1.15);
+      orbTime += 0.016 + (running ? 0.020 : 0) + thinkBlend * 0.055;
+      const t = orbTime;
+      ctx.clearRect(0, 0, S, S);
 
-      const base = ctx.createRadialGradient(cx * 0.85, cy * 0.75, 2, cx, cy, S * 0.62);
-      base.addColorStop(0, `hsl(${baseHue1}, 95%, 92%)`);
-      base.addColorStop(0.45, `hsl(${baseHue1}, 90%, ${Math.round(58 + thinkBlend * 6)}%)`);
-      base.addColorStop(1, `hsl(${baseHue2}, 86%, ${Math.round(34 + thinkBlend * 8)}%)`);
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = base; ctx.fillRect(0, 0, S, S);
+      const hueShift = thinkBlend * (Math.sin(t * 0.85) * 52 + 44);
+      const h1 = Math.round(198 + hueShift);
+      const h2 = Math.round(224 + hueShift * 1.25);
+      const h3 = Math.round(268 + Math.sin(t * 0.9) * 28);
+      const wobble = 5.2 + (running ? 1.8 : 0) + thinkBlend * 3.4;
 
-      const orbitBoost = 1 + thinkBlend * 0.32;
-      const blobs = [
-        { x: cx + Math.cos(t * 1.18) * 14 * orbitBoost, y: cy + Math.sin(t * 0.94) * 12 * orbitBoost, r: 26, c0: `hsla(${Math.round(198 + hueShift * 0.6)}, 100%, 94%, 0.92)`, c1: "hsla(198, 95%, 74%, 0)" },
-        { x: cx + Math.cos(t * 0.85 + 2.1) * 15 * orbitBoost, y: cy + Math.sin(t * 1.35 + 1.2) * 14 * orbitBoost, r: 28, c0: `hsla(${Math.round(202 + hueShift * 1.4)}, 94%, 64%, 0.90)`, c1: "hsla(202, 92%, 52%, 0)" },
-        { x: cx + Math.sin(t * 1.45 + 4.0) * 13 * orbitBoost, y: cy + Math.cos(t * 1.1 + 3.1) * 13 * orbitBoost, r: 23, c0: `hsla(${Math.round(268 + Math.sin(t * 1.2) * 32)}, 92%, 76%, ${(0.52 + thinkBlend * 0.42).toFixed(2)})`, c1: "hsla(270, 90%, 68%, 0)" },
-        { x: cx + Math.cos(t * 1.7 + 5.2) * 11 * orbitBoost, y: cy + Math.sin(t * 1.3 + 0.5) * 12 * orbitBoost, r: 21, c0: `hsla(${Math.round(174 + thinkBlend * 145)}, 95%, 72%, ${(0.72 + thinkBlend * 0.22).toFixed(2)})`, c1: "hsla(185, 92%, 60%, 0)" }
-      ];
+      // Layer 1: Soft diffused outer mist
+      ctx.save();
+      ctx.filter = "blur(6.5px)";
+      traceBlobPath(27.5, t * 0.92, 0.0, wobble * 1.15);
+      const gOuter = ctx.createRadialGradient(cx + Math.cos(t * 0.7) * 5, cy + Math.sin(t * 0.8) * 5, 3, cx, cy, 34);
+      gOuter.addColorStop(0, `hsla(${h1}, 95%, 72%, 0.92)`);
+      gOuter.addColorStop(0.55, `hsla(${h2}, 90%, 56%, 0.78)`);
+      gOuter.addColorStop(1, `hsla(${h3}, 88%, 52%, 0.0)`);
+      ctx.fillStyle = gOuter; ctx.fill();
+      ctx.restore();
+
+      // Layer 2 & 3: Counter-morphing organic liquid body + aurora accent lobe
+      ctx.save();
+      ctx.filter = "blur(3.2px)";
       ctx.globalCompositeOperation = "screen";
-      for (const b of blobs) {
-        const g = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, b.r);
-        g.addColorStop(0, b.c0); g.addColorStop(1, b.c1);
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.globalCompositeOperation = "source-over";
+      traceBlobPath(22.5, t * 1.12, 2.2, wobble * 0.95);
+      const gMid = ctx.createRadialGradient(cx + Math.sin(t * 1.1) * 7, cy + Math.cos(t * 0.95) * 6, 2, cx, cy, 28);
+      gMid.addColorStop(0, `hsla(${Math.round(186 + hueShift * 0.8)}, 100%, 88%, 0.95)`);
+      gMid.addColorStop(0.5, `hsla(${h1}, 94%, 64%, 0.84)`);
+      gMid.addColorStop(1, `hsla(${h3}, 90%, 62%, 0.12)`);
+      ctx.fillStyle = gMid; ctx.fill();
+
+      traceBlobPath(17.5, t * 1.38, 4.4, wobble * 1.05);
+      const gAccent = ctx.createRadialGradient(cx + Math.cos(t * 1.3 + 1.5) * 8, cy + Math.sin(t * 1.15 + 2.4) * 7, 1, cx, cy, 24);
+      gAccent.addColorStop(0, `hsla(${h3}, 94%, 78%, ${(0.55 + thinkBlend * 0.38).toFixed(2)})`);
+      gAccent.addColorStop(1, `hsla(${h3}, 90%, 60%, 0)`);
+      ctx.fillStyle = gAccent; ctx.fill();
+      ctx.restore();
+
+      // Layer 4: Luminous inner core
+      ctx.save();
+      ctx.filter = "blur(2.2px)";
+      traceBlobPath(12.0, t * 1.25, 1.1, wobble * 0.55);
+      const gCore = ctx.createRadialGradient(cx - 3, cy - 3, 1, cx, cy, 15);
+      gCore.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+      gCore.addColorStop(0.65, `hsla(${h1}, 100%, 88%, 0.55)`);
+      gCore.addColorStop(1, `hsla(${h1}, 95%, 70%, 0)`);
+      ctx.fillStyle = gCore; ctx.fill();
+      ctx.restore();
+
       requestAnimationFrame(drawOrb);
     }
     requestAnimationFrame(drawOrb);

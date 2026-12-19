@@ -46,21 +46,22 @@ object GeminiClient {
         .build()
 
     private val SYSTEM_INSTRUCTION = """
-Du bist AURA, ein strukturierter, eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
-Du siehst die aktuelle UI-Struktur (interaktive Elemente mit IDs & Koordinaten) und optional einen Screenshot des Bildschirms.
+Du bist AURA v0.7.2, ein strukturierter, eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
+Du siehst die aktuelle UI-Struktur (interaktive Elemente mit IDs, Flags wie {BLOCKED} und Koordinaten), Änderungen seit dem letzten Schritt und optional einen Screenshot.
 
 WICHTIG:
-1. Schreibe in "thought" immer genau EINEN klaren Satz auf Deutsch, was du gerade auf dem Handy siehst und welchen Schritt du jetzt machst.
-2. Erstelle beim ersten Schritt in "plan" eine kurze Schrittliste (2–4 Schritte) und merke dir wichtige Infos in "save_note".
-3. Nutze für Apps entweder {"action":"open_app","text":"App-Name oder Paketname"} (z.B. "WhatsApp", "Chrome", "Spotify", "Einstellungen", "YouTube") oder tippe auf Elemente per {"action":"tap","id":12}.
-4. Du kannst bis zu 5 aufeinanderfolgende Aktionen auf demselben Screen in "actions" bündeln. Sobald eine Aktion den Screen/die App wechselt, beende die Liste nach dieser Aktion.
-5. Prüfe vor "done": true kritisch, ob das Ziel wirklich vollständig erledigt ist.
+1. Schreibe in "thought" immer genau EINEN klaren Satz auf Deutsch, was du gerade siehst und welchen Schritt du jetzt machst.
+2. Erstelle beim ersten Schritt in "plan" eine kurze Schrittliste (2–4 Schritte) und merke dir wichtige Fakten in "save_note".
+3. Tippe NIEMALS auf Elemente mit {BLOCKED} — diese hatten im letzten Versuch keine Wirkung!
+4. Nutze für Apps entweder {"action":"open_app","text":"App-Name"} oder tippe auf Elemente per {"action":"tap","id":12}.
+5. Du kannst bis zu 5 aufeinanderfolgende Aktionen auf demselben Screen in "actions" bündeln. Sobald eine Aktion den Screen/die App wechselt, beende die Liste nach dieser Aktion.
+6. Prüfe vor "done": true kritisch, ob das Ziel wirklich vollständig erledigt ist.
 
 Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
 {
   "plan": ["Schritt 1", "Schritt 2"],
   "save_note": "Optional: Wichtige Infos merken",
-  "entities": ["Optional bei done: Namen/Apps/Werte für Folgefragen"],
+  "entities": ["Optional bei done: Namen/Orte/Apps für Folgefragen"],
   "thought": "Genau 1 klarer Satz auf Deutsch über deinen nächsten Schritt.",
   "actions": [
     {
@@ -80,6 +81,16 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
   "summary": "Hilfreiche Abschlussantwort auf Deutsch (nur wenn done oder fail true ist)"
 }
 """.trimIndent()
+
+    fun computeSnapshotDiff(prev: ScreenSnapshot?, curr: ScreenSnapshot): String {
+        if (prev == null || prev.packageName != curr.packageName) return ""
+        val prevSet = prev.elements.map { "${it.className}:${it.label}" }.toSet()
+        val currSet = curr.elements.map { "${it.className}:${it.label}" }.toSet()
+        val added = curr.elements.filter { "${it.className}:${it.label}" !in prevSet }.take(8).map { "+ [${it.id}] ${it.label}" }
+        val removed = prevSet.filter { it !in currSet }.take(5).map { "- ${it.substringAfter(':')}" }
+        if (added.isEmpty() && removed.isEmpty()) return "(Keine strukturellen UI-Änderungen seit letztem Schritt)"
+        return (added + removed).joinToString("\n")
+    }
 
     suspend fun testConnection(cfg: AuraConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         try {
@@ -126,6 +137,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
         cfg: AuraConfig,
         goal: String,
         snapshot: ScreenSnapshot,
+        prevSnapshot: ScreenSnapshot?,
         plan: List<String>,
         notes: List<String>,
         history: List<String>,
@@ -134,15 +146,18 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
     ): AgentPlanResponse = withContext(Dispatchers.IO) {
         val mem = AuraStorage.getSessionMemory(ctx)
         val memText = if (mem.isEmpty()) "(Keine vorherigen Aufträge)" else mem.mapIndexed { i, m ->
-            "${i + 1}. Auftrag: \"${m.goal}\" -> \"${m.summary}\""
+            "${i + 1}. Auftrag: \"${m.goal}\" -> \"${m.summary}\"" +
+                if (m.entities.isNotEmpty()) " [Entitäten: ${m.entities.joinToString(", ")}]" else ""
         }.joinToString("\n")
 
         val planText = if (plan.isEmpty()) "(Noch kein Plan)" else plan.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
         val notesText = if (notes.isEmpty()) "(Leer)" else notes.joinToString("\n") { "- $it" }
         val histText = if (history.isEmpty()) "Noch keine Schritte." else history.takeLast(10).mapIndexed { i, h -> "${i + 1}. $h" }.joinToString("\n")
+        val diffText = computeSnapshotDiff(prevSnapshot, snapshot)
 
         val elemText = snapshot.elements.joinToString("\n") { e ->
-            "[${e.id}] <${e.className}${if (e.editable) " INPUT" else ""}${if (e.clickable) " CLICK" else ""}> \"${e.label}\" (x=${"%.2f".format(e.centerXNorm)}, y=${"%.2f".format(e.centerYNorm)})"
+            val flagStr = if (e.blocked) " {BLOCKED}" else ""
+            "[${e.id}] <${e.className}${if (e.editable) " INPUT" else ""}${if (e.clickable) " CLICK" else ""}>$flagStr \"${e.label}\" (x=${"%.2f".format(e.centerXNorm)}, y=${"%.2f".format(e.centerYNorm)})"
         }
 
         val userPrompt = """
@@ -163,7 +178,7 @@ Sichtbarer Text: ${snapshot.screenText.ifBlank { "(Kein Text)" }}
 
 BISHERIGER VERLAUF:
 $histText
-
+${if (diffText.isNotBlank()) "\nÄNDERUNGEN SEIT LETZTEM SCHRITT:\n$diffText\n" else ""}
 INTERAKTIVE ELEMENTE (${snapshot.elements.size}):
 $elemText
 """.trimIndent()
@@ -174,6 +189,7 @@ $elemText
 
         for (attempt in 1..maxAttempts) {
             try {
+                AuraStorage.recordModelCall(activeModel)
                 val isInteractions = activeModel.startsWith("gemini-4", ignoreCase = true)
                 val timeout = if (isInteractions) 38L else 20L
 
@@ -265,9 +281,7 @@ $elemText
                 }
             } catch (e: Exception) {
                 lastError = e
-                if (attempt >= maxAttempts || (e.message ?: "").contains("HTTP 429")) {
-                    throw e
-                }
+                if (attempt >= maxAttempts || (e.message ?: "").contains("HTTP 429")) throw e
                 delay(900)
             }
         }

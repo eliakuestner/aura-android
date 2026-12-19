@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
 class AuraAgentEngine(
     private val context: Context,
@@ -60,6 +61,37 @@ class AuraAgentEngine(
     fun resolveConfirm(allowed: Boolean) { confirmDeferred?.complete(allowed); confirmDeferred = null }
     fun resolveContinue(wantsMore: Boolean) { continueDeferred?.complete(wantsMore); continueDeferred = null }
 
+    // v0.7.2 Deterministic 0-API-Call Fast-Paths for Android
+    private fun resolveFastPath(goal: String): Pair<String, String>? {
+        val g = goal.trim()
+        val navRe = Regex("(?:navigier(?:e)?|route|weg|fahr(?:e)?|bring(?:e)?\\s+mich)\\s+(?:mich\\s+)?(?:zu|nach|zum|zur|dorthin|da\\s*hin)\\s*(.*)", RegexOption.IGNORE_CASE)
+        navRe.find(g)?.let { m ->
+            var dest = m.groupValues[1].trim().trimEnd('.', '!', '?')
+            if (dest.isBlank() || Regex("^(dorthin|da\\s*hin|hin)$", RegexOption.IGNORE_CASE).matches(dest)) {
+                dest = AuraStorage.getSessionMemory(context).lastOrNull()?.entities?.firstOrNull().orEmpty()
+            }
+            if (dest.length > 1) {
+                val url = "https://www.google.com/maps/dir/?api=1&destination=${URLEncoder.encode(dest, "UTF-8")}"
+                return Pair(url, "Öffne Google Maps Route nach „$dest“ (Fast-Path).")
+            }
+        }
+        val ytRe = Regex("(?:auf\\s+youtube|youtube)\\s+(?:nach\\s+)?(.+?)(?:\\s+(?:suchen|abspielen|öffnen|finden))?$", RegexOption.IGNORE_CASE)
+        ytRe.find(g)?.let { m ->
+            val q = m.groupValues[1].replace(Regex("^(nach|für)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (q.isNotBlank()) {
+                return Pair("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}", "Öffne YouTube-Suche nach „$q“ (Fast-Path).")
+            }
+        }
+        val searchRe = Regex("^(?:google|suche?\\s+nach|recherchiere)\\s+(.+)", RegexOption.IGNORE_CASE)
+        searchRe.find(g)?.let { m ->
+            val q = m.groupValues[1].trim()
+            if (q.isNotBlank()) {
+                return Pair("https://www.google.com/search?q=${URLEncoder.encode(q, "UTF-8")}", "Starte Google-Suche nach „$q“ (Fast-Path).")
+            }
+        }
+        return null
+    }
+
     private suspend fun runLoop(goal: String, cfg: AuraConfig) {
         val plan = mutableListOf<String>()
         val notes = mutableListOf<String>()
@@ -70,8 +102,19 @@ class AuraAgentEngine(
         var escalateNext = false
         var lastActionSig = ""
         var repeatCount = 0
+        var prevSnapshot: ScreenSnapshot? = null
 
         try {
+            // Try 0-API-Call Fast-Path first
+            resolveFastPath(goal)?.let { (url, reason) ->
+                val a11y = AuraAccessibilityService.instance
+                if (a11y != null && a11y.openUrlFastPath(url)) {
+                    history.add("FAST_PATH -> $url")
+                    uiCallback.onHudUpdate(true, 1, maxRounds, reason, "thinking")
+                    delay(1400)
+                }
+            }
+
             while (true) {
                 round++
                 if (round > maxRounds) {
@@ -92,7 +135,7 @@ class AuraAgentEngine(
 
                 uiCallback.onHudUpdate(true, round, maxRounds, "Ich schaue mir deinen Bildschirm an...", "thinking")
                 val screenshot = if (cfg.visionEnabled) a11y.takeVisionScreenshotBase64() else null
-                val snapshot = a11y.captureScreenSnapshot(screenshot)
+                val snapshot = a11y.captureScreenSnapshot(screenshot, round)
 
                 val phase = when {
                     escalateNext -> "escalate"
@@ -104,9 +147,10 @@ class AuraAgentEngine(
 
                 val response = GeminiClient.requestNextStep(
                     ctx = context, cfg = cfg, goal = goal, snapshot = snapshot,
-                    plan = plan, notes = notes, history = history, phase = phase
+                    prevSnapshot = prevSnapshot, plan = plan, notes = notes, history = history, phase = phase
                 ) { status -> uiCallback.onHudUpdate(true, round, maxRounds, status, "thinking") }
 
+                prevSnapshot = snapshot
                 if (plan.isEmpty() && response.plan.isNotEmpty()) plan.addAll(response.plan.take(6))
                 if (response.saveNote.isNotBlank()) notes.add(response.saveNote.take(600))
                 uiCallback.onHudUpdate(true, round, maxRounds, response.thought, "acting")
@@ -163,8 +207,16 @@ class AuraAgentEngine(
                                 uiCallback.onAskConfirm(label)
                                 if (!def.await()) { stop(silent = false); return }
                             }
+                            val beforeHash = snapshot.screenText.hashCode()
                             val ok = a11y.tapElement(id)
-                            history.add("tap [#$id \"$label\"] -> ${if (ok) "ok" else "fail"}")
+                            delay(350)
+                            val afterSnap = a11y.captureScreenSnapshot(null, round)
+                            if (!ok || (afterSnap.packageName == snapshot.packageName && afterSnap.screenText.hashCode() == beforeHash && afterSnap.elements.size == snapshot.elements.size)) {
+                                a11y.markElementBlocked(id, round + 2)
+                                history.add("NO-OP: tap [#$id \"$label\"] hatte keine sichtbare Wirkung (gesperrt für 2 Runden).")
+                            } else {
+                                history.add("tap [#$id \"$label\"] -> ok")
+                            }
                         }
                         "tap_at" -> {
                             val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
@@ -187,9 +239,9 @@ class AuraAgentEngine(
                         }
                         "wait" -> { delay(1200); history.add("wait") }
                     }
-                    delay(420)
+                    delay(380)
                 }
-                delay(350)
+                delay(300)
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return

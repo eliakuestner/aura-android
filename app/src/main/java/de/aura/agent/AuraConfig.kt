@@ -40,12 +40,35 @@ object AuraStorage {
         "gemma-4-26b" to 14400
     )
 
+    val FAST_POOL = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+    )
+
     val FALLBACK_CHAIN = listOf(
-        "gemini-4-hydrogen",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
-        "gemma-4-26b"
+        "gemma-4-26b",
+        "gemini-4-hydrogen"
     )
+
+    // v0.7.2 Sliding 60s RPM tracker for proactive Dual-Pool rotation
+    private val modelCallTimestamps = mutableMapOf<String, MutableList<Long>>()
+    private var fastPoolCursor = 0
+
+    @Synchronized
+    fun getRecentRpm(model: String): Int {
+        val now = System.currentTimeMillis()
+        val list = modelCallTimestamps.getOrPut(model) { mutableListOf() }
+        list.removeAll { now - it >= 60_000L }
+        return list.size
+    }
+
+    @Synchronized
+    fun recordModelCall(model: String) {
+        val list = modelCallTimestamps.getOrPut(model) { mutableListOf() }
+        list.add(System.currentTimeMillis())
+    }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -128,12 +151,26 @@ object AuraStorage {
             val lim = MODEL_DAILY_LIMITS[m] ?: return true
             return (counts[m] ?: 0) < lim
         }
-        val preferred = if (cfg.autoRouting) {
-            if (phase == "escalate") "gemini-4-hydrogen" else "gemini-3.5-flash-lite"
+
+        if (cfg.autoRouting) {
+            if (phase == "escalate" && underLimit("gemini-4-hydrogen") && getRecentRpm("gemini-4-hydrogen") < 4) {
+                return "gemini-4-hydrogen"
+            }
+            val candidates = FAST_POOL.filter { underLimit(it) && getRecentRpm(it) < 12 }
+                .sortedBy { getRecentRpm(it) }
+            if (candidates.isNotEmpty()) {
+                if (candidates.size > 1 && getRecentRpm(candidates[0]) == getRecentRpm(candidates[1])) {
+                    val picked = candidates[fastPoolCursor % candidates.size]
+                    fastPoolCursor++
+                    return picked
+                }
+                return candidates[0]
+            }
         } else {
-            cfg.model.ifBlank { "gemini-3.5-flash-lite" }
+            val manual = cfg.model.ifBlank { "gemini-3.5-flash-lite" }
+            if (underLimit(manual)) return manual
         }
-        if (underLimit(preferred)) return preferred
+
         for (fb in FALLBACK_CHAIN) {
             if (underLimit(fb)) return fb
         }

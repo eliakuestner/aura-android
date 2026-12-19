@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
@@ -23,6 +24,7 @@ data class UiElement(
     val label: String,
     val clickable: Boolean,
     val editable: Boolean,
+    val blocked: Boolean,
     val rect: Rect,
     val centerXNorm: Double,
     val centerYNorm: Double
@@ -44,6 +46,7 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
+    private val blockedSignatures = mutableMapOf<String, Int>() // sig -> blockedUntilRound
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -58,7 +61,12 @@ class AuraAccessibilityService : AccessibilityService() {
         if (instance === this) instance = null
     }
 
-    fun captureScreenSnapshot(screenshotBase64: String? = null): ScreenSnapshot {
+    fun markElementBlocked(id: Int, untilRound: Int) {
+        val label = getElementLabel(id)
+        blockedSignatures[label] = untilRound
+    }
+
+    fun captureScreenSnapshot(screenshotBase64: String? = null, currentRound: Int = 1): ScreenSnapshot {
         nodeMap.clear()
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
@@ -85,9 +93,7 @@ class AuraAccessibilityService : AccessibilityService() {
             val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.trim().orEmpty() else ""
             val label = (text.ifBlank { desc }.ifBlank { hint }).replace(Regex("\\s+"), " ").take(72)
 
-            if (text.isNotBlank() && textParts.size < 60) {
-                textParts.add(text.take(120))
-            }
+            if (text.isNotBlank() && textParts.size < 60) textParts.add(text.take(120))
 
             val rect = Rect()
             node.getBoundsInScreen(rect)
@@ -99,13 +105,16 @@ class AuraAccessibilityService : AccessibilityService() {
                 val id = idCounter++
                 nodeMap[id] = node
                 val shortClass = node.className?.toString()?.substringAfterLast('.') ?: "View"
+                val finalLabel = label.ifBlank { "(Eingabefeld)" }
+                val isBlocked = (blockedSignatures[finalLabel.take(36)] ?: 0) >= currentRound
                 elements.add(
                     UiElement(
                         id = id,
                         className = shortClass,
-                        label = label.ifBlank { "(Eingabefeld)" },
+                        label = finalLabel,
                         clickable = node.isClickable,
                         editable = node.isEditable,
+                        blocked = isBlocked,
                         rect = rect,
                         centerXNorm = rect.exactCenterX().toDouble() / screenW.toDouble(),
                         centerYNorm = rect.exactCenterY().toDouble() / screenH.toDouble()
@@ -113,14 +122,11 @@ class AuraAccessibilityService : AccessibilityService() {
                 )
             }
 
-            for (i in 0 until node.childCount) {
-                traverse(node.getChild(i), depth + 1)
-            }
+            for (i in 0 until node.childCount) traverse(node.getChild(i), depth + 1)
         }
 
         traverse(root, 0)
-        val joinedText = textParts.distinct().joinToString(" · ").take(2000)
-        return ScreenSnapshot(pkg, joinedText, elements, screenshotBase64)
+        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(2000), elements, screenshotBase64)
     }
 
     suspend fun takeVisionScreenshotBase64(): String? {
@@ -160,6 +166,18 @@ class AuraAccessibilityService : AccessibilityService() {
     fun getElementLabel(id: Int): String {
         val n = nodeMap[id] ?: return "#$id"
         return (n.text?.toString() ?: n.contentDescription?.toString() ?: "#$id").take(36)
+    }
+
+    fun openUrlFastPath(url: String): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend fun tapElement(id: Int): Boolean {
