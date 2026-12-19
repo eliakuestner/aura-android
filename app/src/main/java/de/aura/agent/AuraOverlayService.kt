@@ -12,6 +12,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,11 +23,13 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.util.Locale
@@ -47,6 +51,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private lateinit var hudParams: WindowManager.LayoutParams
     private lateinit var cameraTriggerView: View
     private lateinit var cameraTriggerParams: WindowManager.LayoutParams
+    private lateinit var stopButtonView: TextView
+    private lateinit var stopButtonParams: WindowManager.LayoutParams
     private lateinit var engine: AuraAgentEngine
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -75,6 +81,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+        val dp = resources.displayMetrics.density
 
         // WINDOW A: Fullscreen Organic Aura + 3D Morphing Field + Edge Glow (100% touch-through)
         effectsWebView = WebView(this).apply {
@@ -102,7 +109,6 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         windowManager.addView(effectsWebView, effectsParams)
 
         // WINDOW B: HUD (Prompt Top, Thought Pill & Result Bottom) — 100% touch-through while agent acts!
-        val dp = resources.displayMetrics.density
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -152,6 +158,40 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
         }
         windowManager.addView(cameraTriggerView, cameraTriggerParams)
+
+        // WINDOW D: Dedicated Red Circular Stop Button (✕) — only visible while agent is running
+        val circleBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#EF4444"))
+            setStroke((1.5f * dp).toInt(), Color.parseColor("#FCA5A5"))
+        }
+        stopButtonView = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = circleBg
+            elevation = 10 * dp
+            visibility = View.GONE
+            setOnClickListener { engine.stop(silent = false) }
+        }
+        val stopSize = (42 * dp).toInt()
+        stopButtonParams = WindowManager.LayoutParams(
+            stopSize,
+            stopSize,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            x = (22 * dp).toInt()
+            y = (62 * dp).toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
+        }
+        windowManager.addView(stopButtonView, stopButtonParams)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -162,6 +202,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         engine.stop(silent = true)
         speechRecognizer?.destroy()
         tts?.shutdown()
+        try { windowManager.removeView(stopButtonView) } catch (_: Exception) {}
         try { windowManager.removeView(cameraTriggerView) } catch (_: Exception) {}
         try { windowManager.removeView(hudWebView) } catch (_: Exception) {}
         try { windowManager.removeView(effectsWebView) } catch (_: Exception) {}
@@ -213,11 +254,15 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             phase == "thinking" || phase == "verifying" -> "thinking"
             else -> "acting"
         }
+        mainHandler.post {
+            stopButtonView.visibility = if (running) View.VISIBLE else View.GONE
+        }
         setEffectsMode(effectMode)
         evalHud("window.AuraUI && window.AuraUI.setRunning($running, $round, $maxRounds, ${JSONObject.quote(message)}, ${JSONObject.quote(phase)});")
     }
 
     override fun onResult(text: String, speak: Boolean) {
+        mainHandler.post { stopButtonView.visibility = View.GONE }
         setEffectsMode("idle")
         evalHud("window.AuraUI && window.AuraUI.showResult(${JSONObject.quote(text)});")
         if (speak) tts?.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "aura_res")
@@ -312,7 +357,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AURA v1.0 bereit")
-            .setContentText("Tippe auf die Frontkamera zum Starten oder Stoppen.")
+            .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)
