@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.AuraAgent" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:windowBackground">#111318</item>
-        <item name="android:statusBarColor">#111318</item>
-        <item name="android:navigationBarColor">#111318</item>
+        <item name="android:windowBackground">#0F1117</item>
+        <item name="android:statusBarColor">#0F1117</item>
+        <item name="android:navigationBarColor">#0F1117</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

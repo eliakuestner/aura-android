@@ -1,8 +1,5 @@
-# AURA Android Agent v0.7.2 (Material You 3 Expressive)
+# AURA Android Agent v0.8.0
 
-Nativer Android-Port von AURA v0.7.2 mit:
-- Organischem, amorphem 60fps-Orb (ohne harte Kreisgrenzen) + gefixtem Tastatur-Overlay
-- Material 3 Expressive / Material You Dynamic Color App-Design (übernimmt automatisch deine Android-Wallpaper-Farben)
-- Dual-Pool-Rotation (gemini-3.5-flash-lite + gemini-3.1-flash-lite mit 60s RPM-Tracker)
-- 0-API-Call Fast-Paths (Google Maps inkl. Session-Memory, YouTube, Google-Suche)
-- Snapshot-Diffing & Effect-Sensor mit 2-Runden-Cooldown ({BLOCKED})
+- **Dual-Window Overlay:** Vollbild Edge-to-Edge Glow & waberndes 3D-Liquid-Thinking-Feld über Status- und Navigationsleiste + freischwebender, verschiebbarer organischer Orb ohne abgeschnittene Box.
+- **App-Inventar & Agent-Wissen:** Scannt alle installierten Apps (Name + Paketname) und übergibt sie inkl. persönlichem Profil an Gemini, sodass Apps wie YouTube Music sofort direkt per `open_app` gestartet werden.
+- **Adaptive Aurora App-Icon** + Material You 3 Dynamic Color + Debug-Keystore-Cache für nahtlose APK-Updates.

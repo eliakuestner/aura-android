@@ -48,8 +48,7 @@ class AuraAgentEngine(
     }
 
     fun stop(silent: Boolean = false) {
-        currentJob?.cancel()
-        currentJob = null
+        currentJob?.cancel(); currentJob = null
         confirmDeferred?.complete(false); confirmDeferred = null
         continueDeferred?.complete(false); continueDeferred = null
         if (!silent) {
@@ -61,7 +60,6 @@ class AuraAgentEngine(
     fun resolveConfirm(allowed: Boolean) { confirmDeferred?.complete(allowed); confirmDeferred = null }
     fun resolveContinue(wantsMore: Boolean) { continueDeferred?.complete(wantsMore); continueDeferred = null }
 
-    // v0.7.2 Deterministic 0-API-Call Fast-Paths for Android
     private fun resolveFastPath(goal: String): Pair<String, String>? {
         val g = goal.trim()
         val navRe = Regex("(?:navigier(?:e)?|route|weg|fahr(?:e)?|bring(?:e)?\\s+mich)\\s+(?:mich\\s+)?(?:zu|nach|zum|zur|dorthin|da\\s*hin)\\s*(.*)", RegexOption.IGNORE_CASE)
@@ -71,22 +69,7 @@ class AuraAgentEngine(
                 dest = AuraStorage.getSessionMemory(context).lastOrNull()?.entities?.firstOrNull().orEmpty()
             }
             if (dest.length > 1) {
-                val url = "https://www.google.com/maps/dir/?api=1&destination=${URLEncoder.encode(dest, "UTF-8")}"
-                return Pair(url, "Öffne Google Maps Route nach „$dest“ (Fast-Path).")
-            }
-        }
-        val ytRe = Regex("(?:auf\\s+youtube|youtube)\\s+(?:nach\\s+)?(.+?)(?:\\s+(?:suchen|abspielen|öffnen|finden))?$", RegexOption.IGNORE_CASE)
-        ytRe.find(g)?.let { m ->
-            val q = m.groupValues[1].replace(Regex("^(nach|für)\\s+", RegexOption.IGNORE_CASE), "").trim()
-            if (q.isNotBlank()) {
-                return Pair("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}", "Öffne YouTube-Suche nach „$q“ (Fast-Path).")
-            }
-        }
-        val searchRe = Regex("^(?:google|suche?\\s+nach|recherchiere)\\s+(.+)", RegexOption.IGNORE_CASE)
-        searchRe.find(g)?.let { m ->
-            val q = m.groupValues[1].trim()
-            if (q.isNotBlank()) {
-                return Pair("https://www.google.com/search?q=${URLEncoder.encode(q, "UTF-8")}", "Starte Google-Suche nach „$q“ (Fast-Path).")
+                return Pair("https://www.google.com/maps/dir/?api=1&destination=${URLEncoder.encode(dest, "UTF-8")}", "Öffne Google Maps Route nach „$dest“.")
             }
         }
         return null
@@ -105,7 +88,6 @@ class AuraAgentEngine(
         var prevSnapshot: ScreenSnapshot? = null
 
         try {
-            // Try 0-API-Call Fast-Path first
             resolveFastPath(goal)?.let { (url, reason) ->
                 val a11y = AuraAccessibilityService.instance
                 if (a11y != null && a11y.openUrlFastPath(url)) {
@@ -181,13 +163,10 @@ class AuraAgentEngine(
                     repeatCount++
                     if (repeatCount >= 2) {
                         history.add("LOOP_BREAKER: Dieselbe Aktion wurde wiederholt ohne Fortschritt. Wähle eine andere Strategie.")
-                        escalateNext = true
-                        repeatCount = 0
-                        continue
+                        escalateNext = true; repeatCount = 0; continue
                     }
                 } else {
-                    lastActionSig = sig
-                    repeatCount = 0
+                    lastActionSig = sig; repeatCount = 0
                 }
 
                 if (actions.isEmpty()) {
@@ -213,7 +192,7 @@ class AuraAgentEngine(
                             val afterSnap = a11y.captureScreenSnapshot(null, round)
                             if (!ok || (afterSnap.packageName == snapshot.packageName && afterSnap.screenText.hashCode() == beforeHash && afterSnap.elements.size == snapshot.elements.size)) {
                                 a11y.markElementBlocked(id, round + 2)
-                                history.add("NO-OP: tap [#$id \"$label\"] hatte keine sichtbare Wirkung (gesperrt für 2 Runden).")
+                                history.add("NO-OP: tap [#$id \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
                             } else {
                                 history.add("tap [#$id \"$label\"] -> ok")
                             }
@@ -235,7 +214,7 @@ class AuraAgentEngine(
                         "open_app" -> {
                             val ok = a11y.openAppByName(act.text)
                             history.add("open_app \"${act.text}\" -> ${if (ok) "ok" else "nicht gefunden"}")
-                            delay(900)
+                            delay(1000)
                         }
                         "wait" -> { delay(1200); history.add("wait") }
                     }

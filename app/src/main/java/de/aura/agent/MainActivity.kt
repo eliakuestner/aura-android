@@ -27,6 +27,8 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Ensure installed apps inventory is cached on first launch
+        AuraStorage.getInstalledApps(this)
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -52,15 +54,10 @@ class MainActivity : AppCompatActivity() {
         ) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 101)
-        }
+        if (needed.isNotEmpty()) ActivityCompat.requestPermissions(this, needed.toTypedArray(), 101)
     }
 
-    private fun colorHex(resId: Int): String {
-        val c = ContextCompat.getColor(this, resId) and 0xFFFFFF
-        return String.format("#%06X", c)
-    }
+    private fun colorHex(resId: Int): String = String.format("#%06X", ContextCompat.getColor(this, resId) and 0xFFFFFF)
 
     inner class SettingsBridge {
         @JavascriptInterface
@@ -76,22 +73,23 @@ class MainActivity : AppCompatActivity() {
                     put("primaryContainer", colorHex(android.R.color.system_accent1_700))
                     put("onPrimaryContainer", colorHex(android.R.color.system_accent1_100))
                 }.toString()
-            } catch (_: Exception) {
-                "{}"
-            }
+            } catch (_: Exception) { "{}" }
         }
 
         @JavascriptInterface fun getConfigJson(): String = AuraStorage.configToJson(AuraStorage.loadConfig(this@MainActivity))
         @JavascriptInterface fun saveConfigJson(json: String) = AuraStorage.saveConfig(this@MainActivity, AuraStorage.configFromJson(json))
+        @JavascriptInterface fun rescanApps(): Int = AuraStorage.scanAndCacheInstalledApps(this@MainActivity).size
 
         @JavascriptInterface
         fun getStatusJson(): String {
             val counts = AuraStorage.getQuotaCounts(this@MainActivity)
             val mem = AuraStorage.getSessionMemory(this@MainActivity)
+            val appsCount = AuraStorage.getInstalledApps(this@MainActivity).size
             return JSONObject().apply {
                 put("hasOverlay", Settings.canDrawOverlays(this@MainActivity))
                 put("hasAccessibility", AuraAccessibilityService.instance != null)
                 put("overlayRunning", AuraOverlayService.isRunning)
+                put("installedAppsCount", appsCount)
                 put("flash35Count", counts["gemini-3.5-flash-lite"] ?: 0)
                 put("flash31Count", counts["gemini-3.1-flash-lite"] ?: 0)
                 put("hydrogenCount", counts["gemini-4-hydrogen"] ?: 0)
@@ -109,9 +107,7 @@ class MainActivity : AppCompatActivity() {
             if (AuraOverlayService.isRunning) {
                 stopService(Intent(this@MainActivity, AuraOverlayService::class.java))
             } else {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    requestOverlayPermission(); return
-                }
+                if (!Settings.canDrawOverlays(this@MainActivity)) { requestOverlayPermission(); return }
                 val svc = Intent(this@MainActivity, AuraOverlayService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
             }

@@ -46,24 +46,15 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
-    private val blockedSignatures = mutableMapOf<String, Int>() // sig -> blockedUntilRound
+    private val blockedSignatures = mutableMapOf<String, Int>()
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        instance = this
-    }
-
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-
-    override fun onDestroy() {
-        super.onDestroy()
-        if (instance === this) instance = null
-    }
+    override fun onDestroy() { super.onDestroy(); if (instance === this) instance = null }
 
     fun markElementBlocked(id: Int, untilRound: Int) {
-        val label = getElementLabel(id)
-        blockedSignatures[label] = untilRound
+        blockedSignatures[getElementLabel(id)] = untilRound
     }
 
     fun captureScreenSnapshot(screenshotBase64: String? = null, currentRound: Int = 1): ScreenSnapshot {
@@ -73,10 +64,8 @@ class AuraAccessibilityService : AccessibilityService() {
         val screenH = dm.heightPixels.coerceAtLeast(1)
 
         val root = rootInActiveWindow ?: return ScreenSnapshot(
-            packageName = "unknown",
-            screenText = "(Kein aktives Fenster erkannt)",
-            elements = emptyList(),
-            screenshotBase64 = screenshotBase64
+            packageName = "unknown", screenText = "(Kein aktives Fenster erkannt)",
+            elements = emptyList(), screenshotBase64 = screenshotBase64
         )
 
         val pkg = root.packageName?.toString() ?: "unknown"
@@ -109,19 +98,14 @@ class AuraAccessibilityService : AccessibilityService() {
                 val isBlocked = (blockedSignatures[finalLabel.take(36)] ?: 0) >= currentRound
                 elements.add(
                     UiElement(
-                        id = id,
-                        className = shortClass,
-                        label = finalLabel,
-                        clickable = node.isClickable,
-                        editable = node.isEditable,
-                        blocked = isBlocked,
+                        id = id, className = shortClass, label = finalLabel,
+                        clickable = node.isClickable, editable = node.isEditable, blocked = isBlocked,
                         rect = rect,
                         centerXNorm = rect.exactCenterX().toDouble() / screenW.toDouble(),
                         centerYNorm = rect.exactCenterY().toDouble() / screenH.toDouble()
                     )
                 )
             }
-
             for (i in 0 until node.childCount) traverse(node.getChild(i), depth + 1)
         }
 
@@ -133,32 +117,26 @@ class AuraAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return suspendCancellableCoroutine { cont ->
             try {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            try {
-                                val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                                screenshot.hardwareBuffer.close()
-                                if (hwBitmap == null) { cont.resume(null); return }
-                                val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                hwBitmap.recycle()
-                                val targetW = 540
-                                val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
-                                val scaled = if (scale < 1f) {
-                                    Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true)
-                                } else soft
-                                if (scaled !== soft) soft.recycle()
-                                val baos = ByteArrayOutputStream()
-                                scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                                scaled.recycle()
-                                cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
-                            } catch (_: Exception) { cont.resume(null) }
-                        }
-                        override fun onFailure(errorCode: Int) { cont.resume(null) }
+                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        try {
+                            val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                            screenshot.hardwareBuffer.close()
+                            if (hwBitmap == null) { cont.resume(null); return }
+                            val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            hwBitmap.recycle()
+                            val targetW = 540
+                            val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
+                            val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
+                            if (scaled !== soft) soft.recycle()
+                            val baos = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+                            scaled.recycle()
+                            cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
+                        } catch (_: Exception) { cont.resume(null) }
                     }
-                )
+                    override fun onFailure(errorCode: Int) { cont.resume(null) }
+                })
             } catch (_: Exception) { cont.resume(null) }
         }
     }
@@ -170,21 +148,15 @@ class AuraAccessibilityService : AccessibilityService() {
 
     fun openUrlFastPath(url: String): Boolean {
         return try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             true
-        } catch (_: Exception) {
-            false
-        }
+        } catch (_: Exception) { false }
     }
 
     suspend fun tapElement(id: Int): Boolean {
         val node = nodeMap[id] ?: return false
         if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-        val r = Rect()
-        node.getBoundsInScreen(r)
+        val r = Rect(); node.getBoundsInScreen(r)
         return dispatchTap(r.exactCenterX(), r.exactCenterY())
     }
 
@@ -197,20 +169,16 @@ class AuraAccessibilityService : AccessibilityService() {
 
     suspend fun typeIntoElement(id: Int, text: String): Boolean {
         val node = nodeMap[id] ?: return false
-        val r = Rect()
-        node.getBoundsInScreen(r)
+        val r = Rect(); node.getBoundsInScreen(r)
         dispatchTap(r.exactCenterX(), r.exactCenterY())
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     suspend fun scrollScreen(direction: String): Boolean {
         val dm = resources.displayMetrics
-        val w = dm.widthPixels.toFloat()
-        val h = dm.heightPixels.toFloat()
+        val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
         return when (direction.lowercase()) {
             "up" -> dispatchSwipe(w * 0.5f, h * 0.30f, w * 0.5f, h * 0.78f, 340L)
             "left" -> dispatchSwipe(w * 0.80f, h * 0.50f, w * 0.20f, h * 0.50f, 320L)
@@ -231,19 +199,23 @@ class AuraAccessibilityService : AccessibilityService() {
     fun openAppByName(query: String): Boolean {
         val q = query.trim().lowercase()
         val pm = packageManager
+        // 1. Direct package match
         pm.getLaunchIntentForPackage(query.trim())?.let { intent ->
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
             return true
         }
+        // 2. Exact label match first, then substring match
         val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
-        val match = apps.firstOrNull {
+        val exact = apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase() == q }
+        val fuzzy = exact ?: apps.firstOrNull {
             val label = it.loadLabel(pm).toString().lowercase()
             val pkg = it.activityInfo.packageName.lowercase()
-            label == q || label.contains(q) || pkg.contains(q)
+            label.contains(q) || pkg.contains(q)
         } ?: return false
-        val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
+
+        val launch = pm.getLaunchIntentForPackage(fuzzy.activityInfo.packageName) ?: return false
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(launch)
         return true
@@ -251,8 +223,7 @@ class AuraAccessibilityService : AccessibilityService() {
 
     private suspend fun dispatchTap(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
         val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
         val ok = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
             override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }
@@ -263,8 +234,7 @@ class AuraAccessibilityService : AccessibilityService() {
     private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
         suspendCancellableCoroutine { cont ->
             val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
             val ok = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
                 override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }

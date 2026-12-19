@@ -46,16 +46,19 @@ object GeminiClient {
         .build()
 
     private val SYSTEM_INSTRUCTION = """
-Du bist AURA v0.7.2, ein strukturierter, eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
-Du siehst die aktuelle UI-Struktur (interaktive Elemente mit IDs, Flags wie {BLOCKED} und Koordinaten), Änderungen seit dem letzten Schritt und optional einen Screenshot.
+Du bist AURA v0.8.0, ein eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
+Du kennst ALLE installierten Apps des Nutzers (Liste unten), sein persönliches Profil/Wissen, die aktuelle UI-Struktur (mit IDs & {BLOCKED}-Flags) und optional einen Screenshot.
 
-WICHTIG:
-1. Schreibe in "thought" immer genau EINEN klaren Satz auf Deutsch, was du gerade siehst und welchen Schritt du jetzt machst.
-2. Erstelle beim ersten Schritt in "plan" eine kurze Schrittliste (2–4 Schritte) und merke dir wichtige Fakten in "save_note".
-3. Tippe NIEMALS auf Elemente mit {BLOCKED} — diese hatten im letzten Versuch keine Wirkung!
-4. Nutze für Apps entweder {"action":"open_app","text":"App-Name"} oder tippe auf Elemente per {"action":"tap","id":12}.
-5. Du kannst bis zu 5 aufeinanderfolgende Aktionen auf demselben Screen in "actions" bündeln. Sobald eine Aktion den Screen/die App wechselt, beende die Liste nach dieser Aktion.
-6. Prüfe vor "done": true kritisch, ob das Ziel wirklich vollständig erledigt ist.
+WICHTIGSTE REGEL — APPS DIREKT STARTEN:
+1. Prüfe als ALLERERSTES die Liste "INSTALLIERTE APPS AUF DIESEM HANDY"!
+2. Wenn der Auftrag eine bestimmte App braucht (z. B. YouTube Music, Spotify, WhatsApp, Nuki, Galerie, Einstellungen), starte sie in Schritt 1 SOFORT direkt per {"action":"open_app","text":"exakter Paketname oder App-Name"} (z. B. "com.google.android.apps.youtube.music")!
+3. Suche NIEMALS durch Wischen auf dem Homescreen nach einer App, die bereits in der App-Liste steht!
+
+WEITERE REGELN:
+- Schreibe in "thought" immer genau EINEN klaren Satz auf Deutsch, was du gerade siehst/denkst und welchen Schritt du jetzt machst.
+- Tippe NIEMALS auf Elemente mit {BLOCKED} — diese hatten im letzten Versuch keine Wirkung!
+- Bündle bis zu 5 Aktionen auf demselben Screen in "actions". Sobald eine Aktion die App/den Screen wechselt, beende die Liste nach dieser Aktion.
+- Prüfe vor "done": true kritisch, ob das Ziel wirklich vollständig erledigt ist.
 
 Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
 {
@@ -65,13 +68,13 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
   "thought": "Genau 1 klarer Satz auf Deutsch über deinen nächsten Schritt.",
   "actions": [
     {
-      "action": "tap" | "tap_at" | "type" | "scroll" | "swipe" | "back" | "home" | "recents" | "open_app" | "wait",
+      "action": "open_app" | "tap" | "tap_at" | "type" | "scroll" | "swipe" | "back" | "home" | "recents" | "wait",
       "id": 12,
       "x": 0.5,
       "y": 0.5,
       "x2": 0.5,
       "y2": 0.2,
-      "text": "Text zum Tippen oder App-Name für open_app",
+      "text": "Text zum Tippen oder Paketname/App-Name für open_app",
       "direction": "down" | "up" | "left" | "right",
       "submit": false
     }
@@ -96,15 +99,9 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
         try {
             val isInteractions = cfg.model.startsWith("gemini-4", ignoreCase = true)
             val req = if (isInteractions) {
-                val body = JSONObject().apply {
-                    put("model", cfg.model)
-                    put("input", "Antworte nur mit OK.")
-                }
-                Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/interactions")
-                    .header("x-goog-api-key", cfg.apiKey)
-                    .post(body.toString().toRequestBody(jsonMedia))
-                    .build()
+                val body = JSONObject().apply { put("model", cfg.model); put("input", "Antworte nur mit OK.") }
+                Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/interactions")
+                    .header("x-goog-api-key", cfg.apiKey).post(body.toString().toRequestBody(jsonMedia)).build()
             } else {
                 val encModel = URLEncoder.encode(cfg.model, "UTF-8")
                 val encKey = URLEncoder.encode(cfg.apiKey, "UTF-8")
@@ -114,10 +111,8 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
                         put("parts", JSONArray().put(JSONObject().put("text", "Antworte nur mit OK.")))
                     }))
                 }
-                Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent?key=$encKey")
-                    .post(body.toString().toRequestBody(jsonMedia))
-                    .build()
+                Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent?key=$encKey")
+                    .post(body.toString().toRequestBody(jsonMedia)).build()
             }
             client(15).newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
@@ -127,9 +122,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
                 }
                 Pair(true, "Verbunden (${cfg.model})")
             }
-        } catch (e: Exception) {
-            Pair(false, e.message ?: "Netzwerkfehler")
-        }
+        } catch (e: Exception) { Pair(false, e.message ?: "Netzwerkfehler") }
     }
 
     suspend fun requestNextStep(
@@ -144,6 +137,8 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
         phase: String,
         onStatus: (String) -> Unit
     ): AgentPlanResponse = withContext(Dispatchers.IO) {
+        val installedApps = AuraStorage.getInstalledApps(ctx).joinToString(", ").take(3200)
+        val knowledgeText = cfg.userKnowledge.ifBlank { "(Kein persönliches Profil hinterlegt)" }
         val mem = AuraStorage.getSessionMemory(ctx)
         val memText = if (mem.isEmpty()) "(Keine vorherigen Aufträge)" else mem.mapIndexed { i, m ->
             "${i + 1}. Auftrag: \"${m.goal}\" -> \"${m.summary}\"" +
@@ -162,6 +157,12 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in diesem Schema:
 
         val userPrompt = """
 ZIEL: $goal
+
+PERSÖNLICHES WISSEN DES NUTZERS:
+$knowledgeText
+
+INSTALLIERTE APPS AUF DIESEM HANDY (nutze open_app mit Paketname!):
+$installedApps
 
 SESSION-GEDÄCHTNIS:
 $memText
@@ -194,42 +195,25 @@ $elemText
                 val timeout = if (isInteractions) 38L else 20L
 
                 val req = if (isInteractions) {
-                    val body = JSONObject().apply {
-                        put("model", activeModel)
-                        put("input", "$SYSTEM_INSTRUCTION\n\n$userPrompt")
-                    }
-                    Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/interactions")
-                        .header("x-goog-api-key", cfg.apiKey)
-                        .post(body.toString().toRequestBody(jsonMedia))
-                        .build()
+                    val body = JSONObject().apply { put("model", activeModel); put("input", "$SYSTEM_INSTRUCTION\n\n$userPrompt") }
+                    Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/interactions")
+                        .header("x-goog-api-key", cfg.apiKey).post(body.toString().toRequestBody(jsonMedia)).build()
                 } else {
                     val encModel = URLEncoder.encode(activeModel, "UTF-8")
                     val encKey = URLEncoder.encode(cfg.apiKey, "UTF-8")
                     val parts = JSONArray().put(JSONObject().put("text", userPrompt))
                     if (cfg.visionEnabled && !snapshot.screenshotBase64.isNullOrBlank()) {
                         parts.put(JSONObject().apply {
-                            put("inlineData", JSONObject().apply {
-                                put("mimeType", "image/jpeg")
-                                put("data", snapshot.screenshotBase64)
-                            })
+                            put("inlineData", JSONObject().apply { put("mimeType", "image/jpeg"); put("data", snapshot.screenshotBase64) })
                         })
                     }
                     val body = JSONObject().apply {
                         put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION))))
-                        put("contents", JSONArray().put(JSONObject().apply {
-                            put("role", "user")
-                            put("parts", parts)
-                        }))
-                        put("generationConfig", JSONObject().apply {
-                            put("temperature", 0.15)
-                            put("responseMimeType", "application/json")
-                        })
+                        put("contents", JSONArray().put(JSONObject().apply { put("role", "user"); put("parts", parts) }))
+                        put("generationConfig", JSONObject().apply { put("temperature", 0.15); put("responseMimeType", "application/json") })
                     }
-                    Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent?key=$encKey")
-                        .post(body.toString().toRequestBody(jsonMedia))
-                        .build()
+                    Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent?key=$encKey")
+                        .post(body.toString().toRequestBody(jsonMedia)).build()
                 }
 
                 client(timeout).newCall(req).execute().use { res ->
@@ -238,22 +222,18 @@ $elemText
                         val fb = AuraStorage.getNextFallbackModel(activeModel)
                         if (fb != null && attempt < maxAttempts) {
                             onStatus("Limit bei $activeModel – wechsle auf $fb...")
-                            activeModel = fb
-                            delay(600)
-                            return@use
+                            activeModel = fb; delay(600); return@use
                         }
                         throw RuntimeException("HTTP 429: Tageskontingent oder Rate-Limit erreicht.")
                     }
                     if (res.code == 503 && attempt < maxAttempts) {
                         onStatus("API kurz ausgelastet (503) – Versuch ${attempt + 1}...")
-                        delay(1500L * attempt)
-                        return@use
+                        delay(1500L * attempt); return@use
                     }
                     if (!res.isSuccessful) {
                         val msg = try { JSONObject(raw).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
                         throw RuntimeException("HTTP ${res.code}: ${msg ?: "API-Fehler"}")
                     }
-
                     val data = JSONObject(raw)
                     val text = if (isInteractions) {
                         val outputs = data.optJSONArray("outputs")
@@ -266,15 +246,9 @@ $elemText
                         }
                         found
                     } else {
-                        data.optJSONArray("candidates")
-                            ?.optJSONObject(0)
-                            ?.optJSONObject("content")
-                            ?.optJSONArray("parts")
-                            ?.optJSONObject(0)
-                            ?.optString("text", "")
-                            .orEmpty()
+                        data.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+                            ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text", "").orEmpty()
                     }
-
                     if (text.isBlank()) throw RuntimeException("Leere Antwort von Gemini erhalten.")
                     AuraStorage.incrementQuota(ctx, activeModel)
                     return@withContext parsePlan(text)
@@ -289,13 +263,8 @@ $elemText
     }
 
     private fun parsePlan(rawText: String): AgentPlanResponse {
-        val cleaned = rawText.trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        val cleaned = rawText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val j = JSONObject(cleaned)
-
         val planList = mutableListOf<String>()
         j.optJSONArray("plan")?.let { arr -> for (i in 0 until arr.length()) planList.add(arr.optString(i)) }
         val entList = mutableListOf<String>()
@@ -320,13 +289,9 @@ $elemText
             }
         }
         return AgentPlanResponse(
-            plan = planList,
-            saveNote = j.optString("save_note", ""),
-            entities = entList,
+            plan = planList, saveNote = j.optString("save_note", ""), entities = entList,
             thought = j.optString("thought", "Ich führe den nächsten Schritt aus."),
-            actions = actions,
-            done = j.optBoolean("done", false),
-            fail = j.optBoolean("fail", false),
+            actions = actions, done = j.optBoolean("done", false), fail = j.optBoolean("fail", false),
             summary = j.optString("summary", "")
         )
     }

@@ -1,6 +1,8 @@
 package de.aura.agent
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -14,7 +16,8 @@ data class AuraConfig(
     val autoRouting: Boolean = true,
     val visionEnabled: Boolean = true,
     val ttsEnabled: Boolean = false,
-    val safetyGuard: Boolean = true
+    val safetyGuard: Boolean = true,
+    val userKnowledge: String = ""
 )
 
 data class SessionMemoryEntry(
@@ -31,6 +34,9 @@ object AuraStorage {
     private const val KEY_QUOTA_DATE = "aura_quota_date"
     private const val KEY_QUOTA_COUNTS = "aura_quota_counts"
     private const val KEY_MEMORY = "aura_session_memory"
+    private const val KEY_APPS_CACHE = "aura_installed_apps"
+    private const val KEY_ORB_X = "aura_orb_x"
+    private const val KEY_ORB_Y = "aura_orb_y"
     private const val MEMORY_TTL_MS = 45L * 60L * 1000L
 
     val MODEL_DAILY_LIMITS = mapOf(
@@ -40,19 +46,9 @@ object AuraStorage {
         "gemma-4-26b" to 14400
     )
 
-    val FAST_POOL = listOf(
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite"
-    )
+    val FAST_POOL = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    val FALLBACK_CHAIN = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b", "gemini-4-hydrogen")
 
-    val FALLBACK_CHAIN = listOf(
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemma-4-26b",
-        "gemini-4-hydrogen"
-    )
-
-    // v0.7.2 Sliding 60s RPM tracker for proactive Dual-Pool rotation
     private val modelCallTimestamps = mutableMapOf<String, MutableList<Long>>()
     private var fastPoolCursor = 0
 
@@ -66,11 +62,49 @@ object AuraStorage {
 
     @Synchronized
     fun recordModelCall(model: String) {
-        val list = modelCallTimestamps.getOrPut(model) { mutableListOf() }
-        list.add(System.currentTimeMillis())
+        modelCallTimestamps.getOrPut(model) { mutableListOf() }.add(System.currentTimeMillis())
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun saveOrbPosition(ctx: Context, x: Int, y: Int) {
+        prefs(ctx).edit().putInt(KEY_ORB_X, x).putInt(KEY_ORB_Y, y).apply()
+    }
+
+    fun loadOrbPosition(ctx: Context, defaultX: Int, defaultY: Int): Pair<Int, Int> {
+        val p = prefs(ctx)
+        return Pair(p.getInt(KEY_ORB_X, defaultX), p.getInt(KEY_ORB_Y, defaultY))
+    }
+
+    fun scanAndCacheInstalledApps(ctx: Context): List<String> {
+        val pm = ctx.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val formatted = apps
+            .map {
+                val label = it.loadLabel(pm).toString().trim()
+                val pkg = it.activityInfo.packageName
+                "$label ($pkg)"
+            }
+            .distinct()
+            .sortedBy { it.lowercase() }
+        val arr = JSONArray(formatted)
+        prefs(ctx).edit().putString(KEY_APPS_CACHE, arr.toString()).apply()
+        return formatted
+    }
+
+    fun getInstalledApps(ctx: Context): List<String> {
+        val raw = prefs(ctx).getString(KEY_APPS_CACHE, null)
+        if (raw.isNullOrBlank()) return scanAndCacheInstalledApps(ctx)
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) list.add(arr.optString(i))
+            if (list.isEmpty()) scanAndCacheInstalledApps(ctx) else list
+        } catch (_: Exception) {
+            scanAndCacheInstalledApps(ctx)
+        }
+    }
 
     fun loadConfig(ctx: Context): AuraConfig {
         val raw = prefs(ctx).getString(KEY_CONFIG, null) ?: return AuraConfig()
@@ -83,11 +117,10 @@ object AuraStorage {
                 autoRouting = j.optBoolean("autoRouting", true),
                 visionEnabled = j.optBoolean("visionEnabled", true),
                 ttsEnabled = j.optBoolean("ttsEnabled", false),
-                safetyGuard = j.optBoolean("safetyGuard", true)
+                safetyGuard = j.optBoolean("safetyGuard", true),
+                userKnowledge = j.optString("userKnowledge", "")
             )
-        } catch (_: Exception) {
-            AuraConfig()
-        }
+        } catch (_: Exception) { AuraConfig() }
     }
 
     fun saveConfig(ctx: Context, cfg: AuraConfig) {
@@ -102,6 +135,7 @@ object AuraStorage {
         put("visionEnabled", cfg.visionEnabled)
         put("ttsEnabled", cfg.ttsEnabled)
         put("safetyGuard", cfg.safetyGuard)
+        put("userKnowledge", cfg.userKnowledge)
     }.toString()
 
     fun configFromJson(json: String): AuraConfig {
@@ -113,7 +147,8 @@ object AuraStorage {
             autoRouting = j.optBoolean("autoRouting", true),
             visionEnabled = j.optBoolean("visionEnabled", true),
             ttsEnabled = j.optBoolean("ttsEnabled", false),
-            safetyGuard = j.optBoolean("safetyGuard", true)
+            safetyGuard = j.optBoolean("safetyGuard", true),
+            userKnowledge = j.optString("userKnowledge", "").trim()
         )
     }
 
@@ -139,10 +174,7 @@ object AuraStorage {
         counts[model] = (counts[model] ?: 0) + 1
         val j = JSONObject()
         counts.forEach { (k, v) -> j.put(k, v) }
-        prefs(ctx).edit()
-            .putString(KEY_QUOTA_DATE, todayKey())
-            .putString(KEY_QUOTA_COUNTS, j.toString())
-            .apply()
+        prefs(ctx).edit().putString(KEY_QUOTA_DATE, todayKey()).putString(KEY_QUOTA_COUNTS, j.toString()).apply()
     }
 
     fun selectModelForPhase(ctx: Context, cfg: AuraConfig, phase: String): String {
@@ -151,13 +183,11 @@ object AuraStorage {
             val lim = MODEL_DAILY_LIMITS[m] ?: return true
             return (counts[m] ?: 0) < lim
         }
-
         if (cfg.autoRouting) {
             if (phase == "escalate" && underLimit("gemini-4-hydrogen") && getRecentRpm("gemini-4-hydrogen") < 4) {
                 return "gemini-4-hydrogen"
             }
-            val candidates = FAST_POOL.filter { underLimit(it) && getRecentRpm(it) < 12 }
-                .sortedBy { getRecentRpm(it) }
+            val candidates = FAST_POOL.filter { underLimit(it) && getRecentRpm(it) < 12 }.sortedBy { getRecentRpm(it) }
             if (candidates.isNotEmpty()) {
                 if (candidates.size > 1 && getRecentRpm(candidates[0]) == getRecentRpm(candidates[1])) {
                     val picked = candidates[fastPoolCursor % candidates.size]
@@ -170,10 +200,7 @@ object AuraStorage {
             val manual = cfg.model.ifBlank { "gemini-3.5-flash-lite" }
             if (underLimit(manual)) return manual
         }
-
-        for (fb in FALLBACK_CHAIN) {
-            if (underLimit(fb)) return fb
-        }
+        for (fb in FALLBACK_CHAIN) if (underLimit(fb)) return fb
         return "gemini-3.5-flash-lite"
     }
 
@@ -194,10 +221,7 @@ object AuraStorage {
                 val ts = o.optLong("ts", 0L)
                 if (now - ts < MEMORY_TTL_MS) {
                     val ents = mutableListOf<String>()
-                    val earr = o.optJSONArray("entities")
-                    if (earr != null) {
-                        for (e in 0 until earr.length()) ents.add(earr.optString(e))
-                    }
+                    o.optJSONArray("entities")?.let { earr -> for (e in 0 until earr.length()) ents.add(earr.optString(e)) }
                     list.add(SessionMemoryEntry(ts, o.optString("goal"), o.optString("summary"), o.optString("packageName"), ents))
                 }
             }
