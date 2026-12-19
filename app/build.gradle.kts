@@ -12,7 +12,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 5
-        versionName = "1.0.0-android"
+        versionName = "1.0.2-android"
     }
 
     buildTypes {

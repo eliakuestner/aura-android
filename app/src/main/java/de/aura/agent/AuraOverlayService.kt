@@ -108,12 +108,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: HUD (Prompt Top, Thought Pill & Result Bottom) — 100% touch-through while agent acts!
+        // WINDOW B: HUD (Prompt Top, Thought Pill & Result Bottom) — stays active & 100% touch-through when idle/acting
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            visibility = View.GONE
             addJavascriptInterface(OverlayJsBridge(), "AuraBridge")
             loadUrl("file:///android_asset/overlay.html")
         }
@@ -136,14 +135,14 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(hudWebView, hudParams)
 
-        // WINDOW C: Invisible Punch-Hole Camera Trigger (64x44dp)
+        // WINDOW C: Invisible Punch-Hole Camera Trigger (76x52dp, alpha=1 so Android always dispatches touch)
         cameraTriggerView = View(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(Color.argb(1, 0, 0, 0))
             setOnClickListener { evalHud("window.AuraUI && window.AuraUI.onCameraTap();") }
         }
         cameraTriggerParams = WindowManager.LayoutParams(
-            (64 * dp).toInt(),
-            (44 * dp).toInt(),
+            (76 * dp).toInt(),
+            (52 * dp).toInt(),
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -225,7 +224,6 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
     private fun updateOverlayBounds(visible: Boolean, needsInput: Boolean, needsTouch: Boolean) {
         mainHandler.post {
-            hudWebView.visibility = if (visible) View.VISIBLE else View.GONE
             hudParams.flags = when {
                 needsInput -> WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -356,7 +354,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v1.0 bereit")
+            .setContentTitle("AURA v1.0.2 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
