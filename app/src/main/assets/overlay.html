@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA Punch-Hole HUD</title>
+  <title>AURA HUD</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -15,46 +15,13 @@
     .stage {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; flex-direction: column; align-items: center;
+      padding-top: 52px;
       pointer-events: none;
     }
-
-    /* Invisible Punch-Hole Camera Dock at very top center */
-    .camera-dock {
-      position: relative;
-      width: 64px; height: 42px;
-      border: none; background: transparent; padding: 0;
-      display: flex; align-items: center; justify-content: center;
-      pointer-events: auto; outline: none; flex-shrink: 0;
-    }
-    /* Tiny ultra-subtle indicator dot only visible when active (invisible when idle!) */
-    .dock-glow {
-      width: 34px; height: 10px; border-radius: 999px;
-      margin-top: 22px;
-      opacity: 0;
-      transform: scaleX(0.4);
-      transition: all 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-      filter: blur(4px);
-    }
-    body.state-listening .dock-glow {
-      opacity: 0.95; transform: scaleX(1.3);
-      background: linear-gradient(90deg, #34D399, #A7F3D0, #10B981);
-    }
-    body.state-thinking .dock-glow {
-      opacity: 0.95; transform: scaleX(1.3);
-      background: linear-gradient(90deg, #A78BFA, #DDD6FE, #7C3AED);
-    }
-    body.state-acting .dock-glow {
-      opacity: 0.95; transform: scaleX(1.3);
-      background: linear-gradient(90deg, #38BDF8, #BAE6FD, #0284C7);
-    }
-
-    /* HUD Stack sliding smoothly down from the punch-hole */
     .hud-stack {
       display: flex; flex-direction: column; align-items: center; gap: 10px;
-      width: 100%; padding: 8px 14px 0; pointer-events: none;
+      width: 100%; padding: 0 14px; pointer-events: none;
     }
-
-    /* Multi-Line Auto-Growing Prompt Pill */
     .prompt-wrap {
       display: none; width: min(410px, 92vw); pointer-events: auto;
       animation: dropIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -68,13 +35,11 @@
       display: flex; align-items: flex-end; gap: 8px;
       padding: 8px 8px 8px 18px; border-radius: 26px;
       background: rgba(18, 20, 26, 0.94);
-      border: 1px solid rgba(255, 255, 255, 0.13);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       box-shadow: 0 20px 44px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.10);
       transition: border-color 0.25s ease;
     }
-    body.state-listening .prompt-pill {
-      border-color: rgba(52, 211, 153, 0.55);
-    }
+    body.state-listening .prompt-pill { border-color: rgba(52, 211, 153, 0.60); }
     .prompt-input {
       flex: 1; background: transparent; border: none; outline: none; color: #FAFAFA;
       font-size: 15px; line-height: 1.4; font-family: inherit;
@@ -82,8 +47,7 @@
       max-height: 130px; overflow-y: auto;
     }
     .prompt-input::placeholder { color: #A1A1AA; }
-
-    .prompt-mic, .prompt-send, .prompt-close {
+    .prompt-mic, .prompt-send {
       width: 36px; height: 36px; border-radius: 50%; border: none;
       display: grid; place-items: center; flex-shrink: 0; padding: 0;
     }
@@ -100,12 +64,11 @@
     .prompt-send svg { width: 15px; height: 15px; transform: translate(1px, -1px) rotate(45deg); }
     .prompt-mic svg { width: 16px; height: 16px; }
 
-    /* Live Thought Box (color-coded step badge) */
     .thought-pill {
       display: none; align-items: flex-start; gap: 10px; padding: 11px 16px; border-radius: 20px;
-      background: rgba(18, 20, 26, 0.92); border: 1px solid rgba(255,255,255,0.12); color: #F4F4F5;
-      font-size: 13.5px; line-height: 1.45; box-shadow: 0 16px 38px rgba(0,0,0,0.46);
-      max-width: min(410px, 92vw); pointer-events: auto;
+      background: rgba(18, 20, 26, 0.88); border: 1px solid rgba(255,255,255,0.12); color: #F4F4F5;
+      font-size: 13.5px; line-height: 1.45; box-shadow: 0 16px 38px rgba(0,0,0,0.44);
+      max-width: min(410px, 92vw); pointer-events: none;
       animation: dropIn 0.22s ease;
     }
     body.running .thought-pill { display: flex; }
@@ -119,11 +82,7 @@
     .thought-step { font-size: 11.5px; font-weight: 700; color: #7DD3FC; }
     body.state-thinking .thought-step { color: #C4B5FD; }
     .thought-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-    .stop-chip {
-      padding: 3px 9px; border-radius: 999px; border: none;
-      background: rgba(255,255,255,0.10); color: #FCA5A5;
-      font-size: 11px; font-weight: 600; flex-shrink: 0;
-    }
+    .stop-hint { font-size: 10.5px; color: #9CA3AF; flex-shrink: 0; margin-top: 3px; }
 
     .confirm-pill, .continue-pill {
       display: none; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-radius: 999px;
@@ -162,11 +121,6 @@
 </head>
 <body>
   <div class="stage">
-    <!-- Invisible Punch-Hole Camera Trigger -->
-    <button id="cameraDock" class="camera-dock" type="button" aria-label="AURA starten">
-      <div class="dock-glow"></div>
-    </button>
-
     <div class="hud-stack">
       <div id="promptWrap" class="prompt-wrap">
         <div class="prompt-pill">
@@ -189,10 +143,10 @@
       <div id="thoughtPill" class="thought-pill">
         <span class="thought-meta">
           <span class="thought-dots"><span></span><span></span><span></span></span>
-          <span id="thoughtStep" class="thought-step">1/10</span>
+          <span id="thoughtStep" class="thought-step">1/12</span>
         </span>
         <span id="thoughtText" class="thought-text">Analysiere...</span>
-        <button id="stopChip" class="stop-chip" type="button">Stopp</button>
+        <span class="stop-hint">Kamera = Stopp</span>
       </div>
 
       <div id="confirmPill" class="confirm-pill">
@@ -223,7 +177,6 @@
   </div>
 
   <script>
-    const cameraDock = document.getElementById("cameraDock");
     const promptWrap = document.getElementById("promptWrap");
     const promptInput = document.getElementById("promptInput");
     const micBtn = document.getElementById("micBtn");
@@ -251,21 +204,23 @@
     }
 
     function syncWindowMode() {
-      const expanded = pillOpen || running || confirmPill.classList.contains("visible") ||
-                       continuePill.classList.contains("visible") || toastPill.classList.contains("visible") ||
-                       resultCard.classList.contains("visible");
-      if (window.AuraBridge) window.AuraBridge.setOverlayMode(expanded, pillOpen);
+      const hasInteractive = pillOpen ||
+        confirmPill.classList.contains("visible") ||
+        continuePill.classList.contains("visible") ||
+        resultCard.classList.contains("visible") ||
+        toastPill.classList.contains("visible");
+      const visible = running || hasInteractive;
+      // WICHTIG: Während 'running' (ohne Bestätigungs-Dialog) ist needsTouch = false -> 100% touch-durchlässig!
+      if (window.AuraBridge) window.AuraBridge.setOverlayMode(visible, pillOpen, hasInteractive);
     }
 
     function openPromptWithAutoVoice() {
       pillOpen = true;
       promptWrap.classList.add("open");
-      hideToast();
-      hideResult();
+      hideToast(); hideResult();
       promptInput.value = "";
       autoGrow();
       syncWindowMode();
-      // Auto-start voice listening immediately!
       window.AuraBridge?.startVoiceInput();
     }
 
@@ -290,35 +245,13 @@
     function hideToast() { clearTimeout(toastTimer); toastPill.classList.remove("visible"); syncWindowMode(); }
     function hideResult() { resultCard.classList.remove("visible"); syncWindowMode(); }
 
-    // Tapping the punch-hole camera toggles AURA (or stops if running)
-    cameraDock.addEventListener("click", () => {
-      if (running) {
-        window.AuraBridge?.stopAgent();
-      } else if (pillOpen) {
-        closePrompt();
-      } else {
-        openPromptWithAutoVoice();
-      }
-    });
-
-    // If user taps into the textarea to type manually, pause voice listening so they can type undisturbed
-    promptInput.addEventListener("focus", () => {
-      if (listening) window.AuraBridge?.stopVoiceInput();
-    });
+    promptInput.addEventListener("focus", () => { if (listening) window.AuraBridge?.stopVoiceInput(); });
     promptInput.addEventListener("input", autoGrow);
     promptInput.addEventListener("keydown", (e) => {
-      if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) {
-        e.preventDefault();
-        submitPrompt();
-      }
+      if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitPrompt(); }
     });
-
-    micBtn.addEventListener("click", () => {
-      if (listening) window.AuraBridge?.stopVoiceInput();
-      else window.AuraBridge?.startVoiceInput();
-    });
+    micBtn.addEventListener("click", () => { if (listening) window.AuraBridge?.stopVoiceInput(); else window.AuraBridge?.startVoiceInput(); });
     sendBtn.addEventListener("click", submitPrompt);
-    document.getElementById("stopChip").addEventListener("click", () => window.AuraBridge?.stopAgent());
     toastPill.addEventListener("click", hideToast);
     document.getElementById("closeBtn").addEventListener("click", hideResult);
     document.getElementById("copyBtn").addEventListener("click", () => { if (lastResult) window.AuraBridge?.copyText(lastResult); });
@@ -328,6 +261,11 @@
     document.getElementById("continueNo").addEventListener("click", () => { continuePill.classList.remove("visible"); syncWindowMode(); window.AuraBridge?.resolveContinue(false); });
 
     window.AuraUI = {
+      onCameraTap() {
+        if (running) window.AuraBridge?.stopAgent();
+        else if (pillOpen) closePrompt();
+        else openPromptWithAutoVoice();
+      },
       setRunning(isRunning, round, maxRounds, message, phase) {
         running = !!isRunning;
         document.body.classList.toggle("running", running);
@@ -335,8 +273,7 @@
           pillOpen = false;
           promptWrap.classList.remove("open");
           hideToast(); hideResult();
-          const st = (phase === "thinking" || phase === "verifying") ? "thinking" : "acting";
-          setVisualState(st);
+          setVisualState((phase === "thinking" || phase === "verifying") ? "thinking" : "acting");
           if (round) thoughtStep.textContent = `${round}/${maxRounds}`;
           if (message) thoughtText.textContent = message;
         } else {
@@ -356,30 +293,15 @@
       setVoiceListening(active) {
         listening = !!active;
         micBtn.classList.toggle("listening", listening);
-        if (listening) {
-          setVisualState("listening");
-          promptInput.placeholder = "Ich höre zu…";
-        } else {
-          if (!running) setVisualState("idle");
-          promptInput.placeholder = "Sprich los oder tippe…";
-        }
+        if (listening) { setVisualState("listening"); promptInput.placeholder = "Ich höre zu…"; }
+        else { if (!running) setVisualState("idle"); promptInput.placeholder = "Sprich los oder tippe…"; }
       },
-      setVoicePartial(text) {
-        if (text) {
-          promptInput.value = text;
-          autoGrow();
-        }
-      },
+      setVoicePartial(text) { if (text) { promptInput.value = text; autoGrow(); } },
       setVoiceResult(text) {
         listening = false;
         micBtn.classList.remove("listening");
-        if (text && text.trim()) {
-          promptInput.value = text.trim();
-          autoGrow();
-          setTimeout(submitPrompt, 180);
-        } else if (!running) {
-          setVisualState("idle");
-        }
+        if (text && text.trim()) { promptInput.value = text.trim(); autoGrow(); setTimeout(submitPrompt, 180); }
+        else if (!running) setVisualState("idle");
       }
     };
   </script>
