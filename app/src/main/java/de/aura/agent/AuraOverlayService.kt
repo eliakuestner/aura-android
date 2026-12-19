@@ -45,6 +45,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private lateinit var effectsParams: WindowManager.LayoutParams
     private lateinit var hudWebView: WebView
     private lateinit var hudParams: WindowManager.LayoutParams
+    private lateinit var cameraTriggerView: View
+    private lateinit var cameraTriggerParams: WindowManager.LayoutParams
     private lateinit var engine: AuraAgentEngine
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -74,7 +76,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // WINDOW A: True Edge-to-Edge Fullscreen Effects (covers StatusBar + NavigationBar!)
+        // WINDOW A: Vollbild-Effekte (100% touch-durchlässig, inkl. Status- & Navigationsleiste)
         effectsWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -96,25 +98,27 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = 0 // Draw behind BOTH status bar and bottom navigation bar!
+                fitInsetsTypes = 0
             }
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: Invisible Punch-Hole Camera Trigger & Expandable HUD
+        // WINDOW B: HUD (Prompt, Gedanken-Box, Result Card) — im Agent-Betrieb 100% touch-durchlässig!
         val dp = resources.displayMetrics.density
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            visibility = View.GONE
             addJavascriptInterface(OverlayJsBridge(), "AuraBridge")
             loadUrl("file:///android_asset/overlay.html")
         }
         hudParams = WindowManager.LayoutParams(
-            (68 * dp).toInt(),
-            (46 * dp).toInt(),
+            WindowManager.LayoutParams.MATCH_PARENT,
+            (360 * dp).toInt(),
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -126,10 +130,37 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = 0 // Sit directly over the top-center punch-hole camera!
+                fitInsetsTypes = 0
             }
         }
         windowManager.addView(hudWebView, hudParams)
+
+        // WINDOW C: Winziger, unsichtbarer Kamera-Trigger (64x44dp) — blockiert niemals Apps!
+        cameraTriggerView = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener {
+                evalHud("window.AuraUI && window.AuraUI.onCameraTap();")
+            }
+        }
+        cameraTriggerParams = WindowManager.LayoutParams(
+            (64 * dp).toInt(),
+            (44 * dp).toInt(),
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+            }
+        }
+        windowManager.addView(cameraTriggerView, cameraTriggerParams)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -140,6 +171,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         engine.stop(silent = true)
         speechRecognizer?.destroy()
         tts?.shutdown()
+        try { windowManager.removeView(cameraTriggerView) } catch (_: Exception) {}
         try { windowManager.removeView(hudWebView) } catch (_: Exception) {}
         try { windowManager.removeView(effectsWebView) } catch (_: Exception) {}
         hudWebView.destroy()
@@ -159,22 +191,18 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
     }
 
-    private fun updateOverlayBounds(expanded: Boolean, needsInput: Boolean) {
+    private fun updateOverlayBounds(visible: Boolean, needsInput: Boolean, needsTouch: Boolean) {
         mainHandler.post {
-            val dp = resources.displayMetrics.density
-            if (expanded) {
-                hudParams.width = WindowManager.LayoutParams.MATCH_PARENT
-                hudParams.height = (360 * dp).toInt()
-            } else {
-                hudParams.width = (68 * dp).toInt()
-                hudParams.height = (46 * dp).toInt()
-            }
-            hudParams.flags = if (needsInput) {
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            hudWebView.visibility = if (visible) View.VISIBLE else View.GONE
+            hudParams.flags = when {
+                needsInput -> WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-            } else {
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                needsTouch -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                else -> WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             }
@@ -232,9 +260,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        evalHud("window.AuraUI.setVoiceListening(false);")
-                    }
+                    override fun onEndOfSpeech() { evalHud("window.AuraUI.setVoiceListening(false);") }
                     override fun onError(error: Int) {
                         setEffectsMode("idle")
                         evalHud("window.AuraUI.setVoiceListening(false);")
@@ -269,7 +295,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     }
 
     inner class OverlayJsBridge {
-        @JavascriptInterface fun setOverlayMode(expanded: Boolean, needsInput: Boolean) = updateOverlayBounds(expanded, needsInput)
+        @JavascriptInterface fun setOverlayMode(visible: Boolean, needsInput: Boolean, needsTouch: Boolean) =
+            updateOverlayBounds(visible, needsInput, needsTouch)
         @JavascriptInterface fun startAgent(goal: String) = engine.start(goal)
         @JavascriptInterface fun stopAgent() = engine.stop(silent = false)
         @JavascriptInterface fun resolveConfirm(allowed: Boolean) = engine.resolveConfirm(allowed)
@@ -293,8 +320,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v0.9.0 bereit")
-            .setContentText("Tippe auf die Frontkamera oben mittig, um AURA zu starten.")
+            .setContentTitle("AURA bereit")
+            .setContentText("Tippe auf die Frontkamera zum Starten oder Stoppen.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)
