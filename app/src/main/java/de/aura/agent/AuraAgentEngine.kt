@@ -16,7 +16,7 @@ class AuraAgentEngine(
     private val uiCallback: UiCallback
 ) {
     interface UiCallback {
-        fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String)
+        fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String, preferTop: Boolean)
         fun onResult(text: String, speak: Boolean)
         fun onToast(text: String, type: String)
         fun onAskConfirm(label: String)
@@ -37,6 +37,12 @@ class AuraAgentEngine(
 
     private val sensitiveRe = Regex(
         "\\b(löschen|delete|remove|kaufen|buy|bestellen|order|bezahlen|pay|anrufen|call)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Hardcoded detector for unclicked final completion buttons (Send, Post, Save, Play, etc.)
+    private val completionButtonRe = Regex(
+        "\\b(senden|send|posten|post|veröffentlichen|speichern|save|fertig|erstellen|create|abspielen|play|zufallswiedergabe|shuffle|bestätigen|confirm)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -63,7 +69,7 @@ class AuraAgentEngine(
         confirmDeferred?.complete(false); confirmDeferred = null
         continueDeferred?.complete(false); continueDeferred = null
         if (!silent) {
-            uiCallback.onHudUpdate(false, 0, "", "idle")
+            uiCallback.onHudUpdate(false, 0, "", "idle", false)
             uiCallback.onToast("Gestoppt.", "info")
         }
     }
@@ -86,6 +92,13 @@ class AuraAgentEngine(
         return null
     }
 
+    private fun shouldPlacePillAtTop(snapshot: ScreenSnapshot): Boolean {
+        if (snapshot.keyboardOpen) return true
+        // If there is an active editable input in the bottom 40% of the screen, move pill to top!
+        val bottomInputs = snapshot.elements.count { it.editable && it.centerYNorm > 0.60 }
+        return bottomInputs > 0
+    }
+
     private suspend fun runLoop(rawGoal: String, cfg: AuraConfig, prevCtx: PreviousRunContext?) {
         val effectiveGoal = if (prevCtx != null) {
             "FOLGEAUFTRAG aufbauend auf vorherigem Auftrag (\"${prevCtx.goal}\" -> Ergebnis: \"${prevCtx.summary}\"): $rawGoal"
@@ -101,7 +114,8 @@ class AuraAgentEngine(
 
         var round = 0
         val hardSafetyCap = 30
-        var verifiedOnce = false
+        var completionGuardRejects = 0
+        var lastActionWasUnsentType = false
         var forceVisionNext = false
         var escalateNext = false
         var lastActionSig = ""
@@ -118,7 +132,7 @@ class AuraAgentEngine(
                     if (a11y != null && a11y.openUrlFastPath(url)) {
                         history.add("FAST_PATH -> $url")
                         lastThought = reason
-                        uiCallback.onHudUpdate(true, 1, reason, "acting")
+                        uiCallback.onHudUpdate(true, 1, reason, "acting", false)
                         delay(1400)
                     }
                 }
@@ -138,7 +152,7 @@ class AuraAgentEngine(
                     uiCallback.onAskContinue(promptMsg)
                     val more = def.await()
                     if (!more) {
-                        uiCallback.onHudUpdate(false, 0, "", "idle")
+                        uiCallback.onHudUpdate(false, 0, "", "idle", false)
                         uiCallback.onToast("Pausiert.", "info")
                         return
                     }
@@ -153,12 +167,13 @@ class AuraAgentEngine(
                 val a11y = AuraAccessibilityService.instance
                     ?: throw RuntimeException("Bedienungshilfe wurde getrennt.")
 
-                val displayMsg = lastThought.ifBlank { "Ich schaue mir deine Anfrage an…" }
-                uiCallback.onHudUpdate(true, round, displayMsg, "thinking")
-
                 val rawSnap = a11y.captureScreenSnapshot(null, round)
+                val preferTop = shouldPlacePillAtTop(rawSnap)
+                val displayMsg = lastThought.ifBlank { "Ich schaue mir deine Anfrage an…" }
+                uiCallback.onHudUpdate(true, round, displayMsg, "thinking", preferTop)
+
                 val shouldTakeVision = cfg.visionEnabled && (
-                    round == 1 || forceVisionNext || escalateNext || verifiedOnce || rawSnap.elements.size < 6
+                    round == 1 || forceVisionNext || escalateNext || completionGuardRejects > 0 || rawSnap.elements.size < 6
                 )
                 forceVisionNext = false
                 val snapshot = if (shouldTakeVision) {
@@ -167,7 +182,7 @@ class AuraAgentEngine(
 
                 val phase = when {
                     escalateNext -> "escalate"
-                    verifiedOnce -> "verifying"
+                    completionGuardRejects > 0 -> "verifying"
                     round == 1 -> "thinking"
                     else -> "acting"
                 }
@@ -179,7 +194,7 @@ class AuraAgentEngine(
                     includeAppList = needAppList, snapshot = snapshot,
                     prevSnapshot = prevSnapshot, plan = plan, successCriteria = successCriteria,
                     notes = notes, history = history, phase = phase
-                ) { status -> uiCallback.onHudUpdate(true, round, status, "thinking") }
+                ) { status -> uiCallback.onHudUpdate(true, round, status, "thinking", preferTop) }
 
                 needAppList = false
                 prevSnapshot = snapshot
@@ -190,31 +205,50 @@ class AuraAgentEngine(
                 if (response.saveNote.isNotBlank()) notes.add(response.saveNote.take(600))
                 if (response.thought.isNotBlank()) lastThought = response.thought
 
-                uiCallback.onHudUpdate(true, round, lastThought, "acting")
+                uiCallback.onHudUpdate(true, round, lastThought, "acting", preferTop)
 
                 if (response.done) {
                     val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty() && response.actions.isEmpty())
-                    if (!isDirectAnswer && !verifiedOnce) {
-                        verifiedOnce = true
-                        forceVisionNext = true
-                        history.add(
-                            "STRENGER VISION-ABSCHLUSS-CHECK: Prüfe den neuen Screenshot kritisch! " +
-                            "Sind noch 'Speichern'/'Senden'/'Fertig'-Buttons offen? Stimmt das angezeigte Datum/der Titel? " +
-                            "Läuft bei Musik die Wiedergabe wirklich? Falls noch IRGENDETWAS fehlt, setze done:false und erledige den letzten Schritt jetzt!"
-                        )
-                        delay(450)
-                        continue
+                    if (!isDirectAnswer && completionGuardRejects < 2) {
+                        // HARDCODED KOTLIN LAST-STEP GUARD:
+                        // Scan live screen for unclicked Save / Send / Post / Play buttons or unsent typed text!
+                        val freshSnap = a11y.captureScreenSnapshot(null, round)
+                        val openCompletionBtns = freshSnap.elements.filter {
+                            !it.blocked && completionButtonRe.containsMatchIn(it.label)
+                        }
+                        if (lastActionWasUnsentType || openCompletionBtns.isNotEmpty() || completionGuardRejects == 0) {
+                            completionGuardRejects++
+                            forceVisionNext = true
+                            val btnList = openCompletionBtns.take(4).joinToString(", ") { "[#${it.id} \"${it.label}\"]" }
+                            val guardReason = buildString {
+                                append("HARTER SYSTEM-CHECK (done:true vorerst abgelehnt): ")
+                                if (lastActionWasUnsentType) {
+                                    append("Deine letzte Aktion war 'type' ohne Abschicken! ")
+                                }
+                                if (btnList.isNotBlank()) {
+                                    append("Auf dem Bildschirm sind noch offene Abschluss-Buttons sichtbar: $btnList. ")
+                                    append("Tippe JETZT den passenden Button (z.B. Posten/Senden/Speichern/Abspielen) an, falls der letzte Schritt noch fehlt! ")
+                                } else {
+                                    append("Prüfe am Screenshot, ob wirklich ALLE Kriterien (Datum, Speichern, Senden, Wiedergabe) erledigt sind. ")
+                                }
+                                append("Erst wenn wirklich nichts mehr offen ist, antworte erneut mit done:true.")
+                            }
+                            history.add(guardReason)
+                            delay(420)
+                            continue
+                        }
                     }
+
                     val msg = response.summary.ifBlank { "Auftrag erledigt." }
                     lastRunContext = PreviousRunContext(rawGoal, msg, notes.toList())
                     AuraStorage.saveSessionMemory(context, rawGoal, msg, snapshot.packageName, response.entities)
-                    uiCallback.onHudUpdate(false, round, "", "idle")
+                    uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onResult(msg, cfg.ttsEnabled)
                     return
                 }
 
                 if (response.fail) {
-                    uiCallback.onHudUpdate(false, round, "", "idle")
+                    uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onToast(response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }, "error")
                     return
                 }
@@ -231,7 +265,7 @@ class AuraAgentEngine(
                 }
 
                 if (actions.isEmpty()) {
-                    uiCallback.onHudUpdate(false, round, "", "idle")
+                    uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onToast("Keine ausführbare Aktion erhalten.", "error")
                     return
                 }
@@ -260,33 +294,36 @@ class AuraAgentEngine(
                                 history.add("NO-OP: tap [#$id \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
                             } else {
                                 anyProgress = true
+                                lastActionWasUnsentType = false
                                 history.add("tap [#$id \"$label\"] -> ok")
                             }
                         }
                         "tap_at" -> {
                             val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
-                            if (ok) anyProgress = true
+                            if (ok) { anyProgress = true; lastActionWasUnsentType = false }
                             history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                         }
                         "long_press" -> {
                             val id = act.id ?: continue
                             val label = a11y.getElementLabel(id)
                             val ok = a11y.longPressElement(id)
-                            if (ok) anyProgress = true
+                            if (ok) { anyProgress = true; lastActionWasUnsentType = false }
                             history.add("long_press [#$id \"$label\"] -> ${if (ok) "ok" else "fail"}")
                             delay(500)
                         }
                         "long_press_at" -> {
                             val ok = a11y.longPressAtNormalized(act.x ?: 0.5, act.y ?: 0.35)
-                            if (ok) anyProgress = true
+                            if (ok) { anyProgress = true; lastActionWasUnsentType = false }
                             history.add("long_press_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                             delay(500)
                         }
                         "type" -> {
                             val id = act.id ?: continue
-                            val ok = a11y.typeIntoElement(id, act.text)
-                            if (ok) anyProgress = true
-                            history.add("type [#$id] \"${act.text.take(28)}\" -> ${if (ok) "ok" else "fail"}")
+                            val (typedOk, submittedOk) = a11y.typeIntoElement(id, act.text, act.submit)
+                            if (typedOk) anyProgress = true
+                            lastActionWasUnsentType = typedOk && !submittedOk
+                            val subNote = if (submittedOk) " + IME_ENTER ok" else ""
+                            history.add("type [#$id] \"${act.text.take(28)}\" -> ${if (typedOk) "ok$subNote" else "fail"}")
                         }
                         "scroll" -> { a11y.scrollScreen(act.direction); anyProgress = true; history.add("scroll ${act.direction}") }
                         "swipe" -> { a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true; history.add("swipe") }
@@ -295,7 +332,7 @@ class AuraAgentEngine(
                         "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; history.add("recents") }
                         "open_app" -> {
                             val ok = a11y.openAppByName(act.text)
-                            if (ok) anyProgress = true else needAppList = true
+                            if (ok) { anyProgress = true; lastActionWasUnsentType = false } else needAppList = true
                             history.add("open_app \"${act.text}\" -> ${if (ok) "ok" else "nicht gefunden"}")
                             delay(1000)
                         }
@@ -314,7 +351,7 @@ class AuraAgentEngine(
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return
-            uiCallback.onHudUpdate(false, round, "", "idle")
+            uiCallback.onHudUpdate(false, round, "", "idle", false)
             uiCallback.onToast(e.message ?: "Fehler im Agent-Loop.", "error")
         }
     }

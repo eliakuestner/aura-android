@@ -14,6 +14,7 @@ import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
@@ -35,7 +36,8 @@ data class ScreenSnapshot(
     val packageName: String,
     val screenText: String,
     val elements: List<UiElement>,
-    val screenshotBase64: String? = null
+    val screenshotBase64: String? = null,
+    val keyboardOpen: Boolean = false
 )
 
 class AuraAccessibilityService : AccessibilityService() {
@@ -51,11 +53,27 @@ class AuraAccessibilityService : AccessibilityService() {
 
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
     private val blockedSignatures = mutableMapOf<String, Int>()
+    private var lastKeyboardOpen = false
 
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Real-time keyboard detection: immediately glide thought pill to top when keyboard opens!
+        val kbNow = isKeyboardOpen()
+        if (kbNow != lastKeyboardOpen) {
+            lastKeyboardOpen = kbNow
+            dodgeOverlayCallback?.invoke(kbNow)
+        }
+    }
+
     override fun onInterrupt() {}
     override fun onDestroy() { super.onDestroy(); if (instance === this) instance = null }
+
+    fun isKeyboardOpen(): Boolean {
+        return try {
+            windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        } catch (_: Exception) { false }
+    }
 
     fun markElementBlocked(id: Int, untilRound: Int) {
         blockedSignatures[getElementLabel(id)] = untilRound
@@ -66,10 +84,11 @@ class AuraAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
         val screenH = dm.heightPixels.coerceAtLeast(1)
+        val kbOpen = isKeyboardOpen()
 
         val root = rootInActiveWindow ?: return ScreenSnapshot(
             packageName = "unknown", screenText = "(Kein aktives Fenster erkannt)",
-            elements = emptyList(), screenshotBase64 = screenshotBase64
+            elements = emptyList(), screenshotBase64 = screenshotBase64, keyboardOpen = kbOpen
         )
 
         val pkg = root.packageName?.toString() ?: "unknown"
@@ -114,7 +133,7 @@ class AuraAccessibilityService : AccessibilityService() {
         }
 
         traverse(root, 0)
-        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64)
+        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64, kbOpen)
     }
 
     suspend fun takeVisionScreenshotBase64(): String? {
@@ -159,7 +178,7 @@ class AuraAccessibilityService : AccessibilityService() {
 
     private suspend fun withSmartDodge(targetY: Float, block: suspend () -> Boolean): Boolean {
         val screenH = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
-        val collidesBottom = targetY > screenH * 0.68f
+        val collidesBottom = targetY > screenH * 0.65f
         if (collidesBottom) {
             dodgeOverlayCallback?.invoke(true)
             delay(110)
@@ -167,7 +186,7 @@ class AuraAccessibilityService : AccessibilityService() {
         return try {
             block()
         } finally {
-            if (collidesBottom) {
+            if (collidesBottom && !isKeyboardOpen()) {
                 delay(220)
                 dodgeOverlayCallback?.invoke(false)
             }
@@ -178,9 +197,7 @@ class AuraAccessibilityService : AccessibilityService() {
         val node = nodeMap[id] ?: return false
         if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val r = Rect(); node.getBoundsInScreen(r)
-        return withSmartDodge(r.exactCenterY()) {
-            dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L)
-        }
+        return withSmartDodge(r.exactCenterY()) { dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L) }
     }
 
     suspend fun tapAtNormalized(x: Double, y: Double): Boolean {
@@ -204,13 +221,19 @@ class AuraAccessibilityService : AccessibilityService() {
         return withSmartDodge(py) { dispatchTap(px, py, 780L) }
     }
 
-    suspend fun typeIntoElement(id: Int, text: String): Boolean {
-        val node = nodeMap[id] ?: return false
+    suspend fun typeIntoElement(id: Int, text: String, submit: Boolean = false): Pair<Boolean, Boolean> {
+        val node = nodeMap[id] ?: return Pair(false, false)
         val r = Rect(); node.getBoundsInScreen(r)
         withSmartDodge(r.exactCenterY()) { dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L) }
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val typedOk = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var submittedOk = false
+        if (typedOk && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            delay(180)
+            submittedOk = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        return Pair(typedOk, submittedOk)
     }
 
     suspend fun scrollScreen(direction: String): Boolean {

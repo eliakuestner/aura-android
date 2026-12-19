@@ -31,7 +31,9 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.util.Locale
 
@@ -54,8 +56,6 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private lateinit var cameraTriggerParams: WindowManager.LayoutParams
 
     private lateinit var thoughtContainer: LinearLayout
-    private lateinit var thoughtCardBg: GradientDrawable
-    private lateinit var thoughtStepBadge: TextView
     private lateinit var thoughtTextView: TextView
     private lateinit var thoughtParams: WindowManager.LayoutParams
 
@@ -63,6 +63,15 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
+
+    private fun colorInt(resId: Int, fallbackHex: String): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { ContextCompat.getColor(this, resId) } catch (_: Exception) { Color.parseColor(fallbackHex) }
+        } else Color.parseColor(fallbackHex)
+    }
+
+    private fun colorHex(resId: Int, fallbackHex: String): String =
+        String.format("#%06X", colorInt(resId, fallbackHex) and 0xFFFFFF)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate() {
@@ -114,7 +123,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: Interactive HUD WebView (Prompt Pill, Result Card + Follow-Up, Confirm/Continue)
+        // WINDOW B: Compact Interactive HUD (Prompt Top OR Result Card Bottom — never blocks the rest of the screen!)
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -124,7 +133,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         hudParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            (1 * dp).toInt(),
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -132,8 +141,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -164,25 +173,18 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(cameraTriggerView, cameraTriggerParams)
 
-        // WINDOW D: Native Opaque Frosted-Glass Thought Pill + Centered Red Stop Circle (✕) Above
+        // WINDOW D: Modern Material You Thought Pill + Centered Red Stop Button Above
         buildNativeThoughtWindow(overlayType, dp)
 
-        AuraAccessibilityService.dodgeOverlayCallback = { dodgeToTop ->
-            mainHandler.post {
-                if (thoughtContainer.visibility == View.VISIBLE) {
-                    thoughtParams.gravity = if (dodgeToTop) {
-                        Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    } else {
-                        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    }
-                    thoughtParams.y = if (dodgeToTop) (56 * dp).toInt() else (46 * dp).toInt()
-                    try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
-                }
-            }
+        AuraAccessibilityService.dodgeOverlayCallback = { placeAtTop ->
+            mainHandler.post { positionThoughtPill(placeAtTop) }
         }
     }
 
     private fun buildNativeThoughtWindow(overlayType: Int, dp: Float) {
+        val surfaceColor = colorInt(android.R.color.system_neutral1_900, "#1A1E28")
+        val textColor = colorInt(android.R.color.system_neutral1_100, "#E6E8F0")
+
         thoughtContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -191,16 +193,16 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             setPadding((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt())
         }
 
+        // Centered Red Circular Stop Button above the Material You Thought Card
         val stopCircleBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#EF4444"))
-            setStroke((1.5f * dp).toInt(), Color.parseColor("#FCA5A5"))
+            setColor(Color.parseColor("#DC2626"))
         }
-        val stopSize = (42 * dp).toInt()
+        val stopSize = (40 * dp).toInt()
         val stopBtn = TextView(this).apply {
             text = "✕"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = stopCircleBg
@@ -212,49 +214,38 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         thoughtContainer.addView(stopBtn)
 
-        thoughtCardBg = GradientDrawable().apply {
+        // Clean Material You Surface Card (no #1, no ..., no neon outlines!)
+        val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 22 * dp
-            setColor(Color.parseColor("#F50E1017"))
-            setStroke((1.2f * dp).toInt(), Color.parseColor("#6638BDF8"))
+            cornerRadius = 26 * dp
+            setColor(surfaceColor)
+            setStroke((1f * dp).toInt(), Color.parseColor("#24FFFFFF"))
         }
-        val cardRow = LinearLayout(this).apply {
+        val cardBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            background = thoughtCardBg
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg
             elevation = 10 * dp
-            setPadding((16 * dp).toInt(), (14 * dp).toInt(), (16 * dp).toInt(), (14 * dp).toInt())
+            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        thoughtStepBadge = TextView(this).apply {
-            text = "#1"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = (10 * dp).toInt()
-                topMargin = (2 * dp).toInt()
-            }
-        }
-
         thoughtTextView = TextView(this).apply {
             text = "Ich schaue mir deine Anfrage an…"
-            setTextColor(Color.parseColor("#F8FAFC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setLineSpacing(2 * dp, 1.12f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setLineSpacing(2 * dp, 1.14f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
-        cardRow.addView(thoughtStepBadge)
-        cardRow.addView(thoughtTextView)
-        thoughtContainer.addView(cardRow)
+        cardBox.addView(thoughtTextView)
+        thoughtContainer.addView(cardBox)
 
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -272,10 +263,22 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             y = (46 * dp).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                blurBehindRadius = (26 * dp).toInt()
+                blurBehindRadius = (24 * dp).toInt()
             }
         }
         windowManager.addView(thoughtContainer, thoughtParams)
+    }
+
+    private fun positionThoughtPill(atTop: Boolean) {
+        if (thoughtContainer.visibility != View.VISIBLE) return
+        val dp = resources.displayMetrics.density
+        val newGravity = if (atTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        val newY = if (atTop) (52 * dp).toInt() else (46 * dp).toInt()
+        if (thoughtParams.gravity != newGravity || thoughtParams.y != newY) {
+            thoughtParams.gravity = newGravity
+            thoughtParams.y = newY
+            try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -308,23 +311,45 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
     }
 
-    private fun updateOverlayBounds(visible: Boolean, needsInput: Boolean, needsTouch: Boolean) {
+    private fun applyHudWindowMode(mode: String) {
         mainHandler.post {
-            hudParams.flags = when {
-                needsInput -> WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                needsTouch -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                else -> WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            val dp = resources.displayMetrics.density
+            when (mode) {
+                "prompt" -> {
+                    hudParams.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    hudParams.height = (230 * dp).toInt()
+                    hudParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                }
+                "result" -> {
+                    // Compact bottom window: screen above stays 100% scrollable & clickable!
+                    hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    hudParams.height = (360 * dp).toInt()
+                    hudParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                }
+                "confirm" -> {
+                    hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    hudParams.height = (140 * dp).toInt()
+                    hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                }
+                else -> {
+                    hudParams.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    hudParams.height = (1 * dp).toInt()
+                    hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                }
             }
             try {
                 windowManager.updateViewLayout(hudWebView, hudParams)
-                if (needsInput) {
+                if (mode == "prompt" || mode == "result") {
                     hudWebView.isFocusable = true
                     hudWebView.isFocusableInTouchMode = true
                 }
@@ -332,26 +357,20 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
     }
 
-    override fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String) {
+    override fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String, preferTop: Boolean) {
         val isThinking = running && (phase == "thinking" || phase == "verifying")
         val effectMode = when {
             !running -> "idle"
             isThinking -> "thinking"
             else -> "acting"
         }
-        val dp = resources.displayMetrics.density
         mainHandler.post {
             if (running) {
                 thoughtContainer.visibility = View.VISIBLE
-                thoughtStepBadge.text = if (isThinking) "••• #$round" else "#$round"
-                thoughtStepBadge.setTextColor(Color.parseColor(if (isThinking) "#C4B5FD" else "#7DD3FC"))
-                thoughtCardBg.setStroke((1.2f * dp).toInt(), Color.parseColor(if (isThinking) "#88A78BFA" else "#8838BDF8"))
                 if (message.isNotBlank()) thoughtTextView.text = message
+                positionThoughtPill(preferTop)
             } else {
                 thoughtContainer.visibility = View.GONE
-                thoughtParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                thoughtParams.y = (46 * dp).toInt()
-                try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
             }
         }
         setEffectsMode(effectMode)
@@ -365,8 +384,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         if (speak) tts?.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "aura_res")
     }
 
+    // Native Android Toast: 100% touch-through, never blocks the screen after tapping the red X!
     override fun onToast(text: String, type: String) {
-        evalHud("window.AuraUI && window.AuraUI.showToast(${JSONObject.quote(text)}, ${JSONObject.quote(type)});")
+        mainHandler.post {
+            Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onAskConfirm(label: String) {
@@ -428,8 +450,19 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     }
 
     inner class OverlayJsBridge {
-        @JavascriptInterface fun setOverlayMode(visible: Boolean, needsInput: Boolean, needsTouch: Boolean) =
-            updateOverlayBounds(visible, needsInput, needsTouch)
+        @JavascriptInterface
+        fun getDynamicColorsJson(): String {
+            return JSONObject().apply {
+                put("surface", colorHex(android.R.color.system_neutral1_900, "#1A1E28"))
+                put("surfaceHigh", colorHex(android.R.color.system_neutral2_800, "#252B38"))
+                put("primary", colorHex(android.R.color.system_accent1_200, "#A8C7FA"))
+                put("onPrimary", colorHex(android.R.color.system_accent1_800, "#062E6F"))
+                put("secondaryContainer", colorHex(android.R.color.system_neutral2_700, "#2E3543"))
+                put("onSecondaryContainer", colorHex(android.R.color.system_neutral1_100, "#D8E2F3"))
+            }.toString()
+        }
+
+        @JavascriptInterface fun setHudWindowMode(mode: String) = applyHudWindowMode(mode)
         @JavascriptInterface fun startAgent(goal: String) = engine.start(goal)
         @JavascriptInterface fun startFollowUp(goal: String) = engine.startFollowUp(goal)
         @JavascriptInterface fun stopAgent() = engine.stop(silent = false)
@@ -454,7 +487,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v1.1 bereit")
+            .setContentTitle("AURA v1.2 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
