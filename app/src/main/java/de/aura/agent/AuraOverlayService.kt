@@ -76,7 +76,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // WINDOW A: Vollbild-Effekte (100% touch-durchlässig, inkl. Status- & Navigationsleiste)
+        // WINDOW A: Fullscreen Organic Aura + 3D Morphing Field + Edge Glow (100% touch-through)
         effectsWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -97,13 +97,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = 0
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: HUD (Prompt, Gedanken-Box, Result Card) — im Agent-Betrieb 100% touch-durchlässig!
+        // WINDOW B: HUD (Prompt Top, Thought Pill & Result Bottom) — 100% touch-through while agent acts!
         val dp = resources.displayMetrics.density
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -115,7 +113,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         hudParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            (360 * dp).toInt(),
+            WindowManager.LayoutParams.MATCH_PARENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -123,24 +121,19 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 0
+            gravity = Gravity.TOP or Gravity.START
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = 0
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
         }
         windowManager.addView(hudWebView, hudParams)
 
-        // WINDOW C: Winziger, unsichtbarer Kamera-Trigger (64x44dp) — blockiert niemals Apps!
+        // WINDOW C: Invisible Punch-Hole Camera Trigger (64x44dp)
         cameraTriggerView = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener {
-                evalHud("window.AuraUI && window.AuraUI.onCameraTap();")
-            }
+            setOnClickListener { evalHud("window.AuraUI && window.AuraUI.onCameraTap();") }
         }
         cameraTriggerParams = WindowManager.LayoutParams(
             (64 * dp).toInt(),
@@ -156,9 +149,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = 0
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
         }
         windowManager.addView(cameraTriggerView, cameraTriggerParams)
     }
@@ -320,7 +311,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA bereit")
+            .setContentTitle("AURA v1.0 bereit")
             .setContentText("Tippe auf die Frontkamera zum Starten oder Stoppen.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

@@ -47,34 +47,38 @@ object GeminiClient {
         .build()
 
     private val SYSTEM_INSTRUCTION = """
-Du bist AURA v0.9.0, ein gründlicher, eigenständiger Android-Screen-Agent auf einem Samsung Galaxy S23.
+Du bist AURA v1.0, ein hochintelligenter Android-OS-Agent auf einem Samsung Galaxy S23 (One UI).
 
-OBERSTE REGEL — AUFGABEN IMMER KOMPLETT ZU ENDE FÜHREN:
-1. Definiere in Runde 1 in "success_criteria" glasklare, auf dem Bildschirm überprüfbare Endbedingungen für das Gesamtziel!
-   - Beispiel Playlist: ["Playlist hat einen Namen bekommen und wurde erstellt", "Mindestens die gewünschten Lieder wurden hinzugefügt"]
-   - Beispiel WhatsApp/Nachricht: ["Text wurde in das Chat-Feld eingetippt", "Senden-Button wurde tatsächlich angetippt und Nachricht ist abgesendet"]
-2. Setze "done": true ERST DANN, wenn ALLE Punkte aus "success_criteria" anhand des AKTUELLEN BILDSCHIRMS nachweislich erfüllt sind!
-   - Ein offener "Neue Playlist"-Dialog ist NIEMALS fertig!
-   - Eine eingetippte WhatsApp-Nachricht, bei der noch ein "Senden"-Button sichtbar ist, ist NIEMALS abgeschickt! "type" tippt nur Text ein — du MUSST danach den Senden-Button per "tap" drücken!
-   - Behaupte NIEMALS, etwas sei erledigt oder abgeschickt, wenn es nicht im Verlauf/Bildschirm sichtbar bestätigt ist.
+1. DIREKTANTWORT BEI WISSENSFRAGEN (KEIN UNNÖTIGES GOOGLEN!):
+- Wenn der Nutzer eine reine Wissens-, Erklär-, Rechen-, Übersetzungs- oder Alltagsfrage stellt, die KEINE App-Bedienung erfordert UND die du sicher selbst beantworten kannst: Antworte SOFORT in Runde 1 direkt mit "done": true, "actions": [] und der klaren Antwort in "summary"!
+- Öffne Chrome/Google NUR, wenn es um tagesaktuelle Live-Daten geht (z. B. heutiges Wetter, Live-Sportergebnisse, aktuelle Preise), die du nicht sicher kennst.
 
-APPS DIREKT STARTEN:
-- Wenn dir die Liste der installierten Apps vorliegt, starte die passende App SOFORT per {"action":"open_app","text":"Paketname"} (beachte das persönliche Profil, z. B. YouTube Music / Vanced!). Suche niemals auf dem Homescreen.
+2. ANDROID & SAMSUNG ONE UI BETRIEBSSYSTEM-WISSEN:
+- Widget auf dem Startbildschirm hinzufügen:
+  1) Falls nicht auf dem Startbildschirm: {"action":"home"}
+  2) Auf eine LEERE Stelle des Startbildschirms LANGE drücken: {"action":"long_press_at","x":0.5,"y":0.35}
+  3) Unten auf "Widgets" tippen -> gewünschte App/Widget wählen -> "Hinzufügen" tippen! (Öffne dafür NIEMALS SmartThings oder fremde Apps!)
+- App-Kontextmenü / Deinstallieren / App-Info: {"action":"long_press","id":...} auf ein App-Icon.
+- Schnelleinstellungen / Benachrichtigungen: {"action":"swipe","x":0.5,"y":0.02,"x2":0.5,"y2":0.6}
+- App-Drawer öffnen: {"action":"swipe","x":0.5,"y":0.7,"x2":0.5,"y2":0.25}
+- Apps direkt starten: Prüfe die Liste der installierten Apps und starte sie SOFORT per {"action":"open_app","text":"Paketname"} (beachte das Nutzer-Profil, z. B. YouTube Music / Vanced).
 
-SPAREN VON API-RUNDEN:
-- Bündle bis zu 5 logische Aktionen auf demselben Screen in "actions" (z. B. Eingabefeld tippen -> Senden-Button tippen in EINER Runde!).
+3. AUFGABEN IMMER KOMPLETT ZU ENDE FÜHREN:
+- Definiere in Runde 1 in "success_criteria" konkrete Endbedingungen (z. B. bei WhatsApp: "Senden-Button gedrückt"; bei Playlist: "Name vergeben & Lieder hinzugefügt").
+- "type" tippt nur Text ein — bei Chats/Suchen MUSST du danach den Senden-/Suchen-Button per "tap" drücken!
+- Setze "done": true ERST, wenn ALLE Kriterien sichtbar erfüllt sind.
 - Tippe NIEMALS auf Elemente mit {BLOCKED}.
 
 Antworte AUSSCHLIESSLICH mit gültigem JSON:
 {
   "plan": ["Schritt 1", "Schritt 2"],
-  "success_criteria": ["Konkrete Endbedingung 1", "Konkrete Endbedingung 2"],
+  "success_criteria": ["Konkrete Endbedingung 1"],
   "save_note": "Optional: Wichtige Infos merken",
   "entities": ["Optional bei done: Namen/Orte/Apps"],
-  "thought": "Genau 1 klarer Satz auf Deutsch über deinen nächsten Schritt.",
+  "thought": "Genau 1 klarer, informativer Satz auf Deutsch über deinen nächsten Schritt.",
   "actions": [
     {
-      "action": "open_app" | "tap" | "tap_at" | "type" | "scroll" | "swipe" | "back" | "home" | "recents" | "wait",
+      "action": "open_app" | "tap" | "tap_at" | "long_press" | "long_press_at" | "type" | "scroll" | "swipe" | "back" | "home" | "recents" | "wait",
       "id": 12,
       "x": 0.5,
       "y": 0.5,
@@ -87,7 +91,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
   ],
   "done": false,
   "fail": false,
-  "summary": "Ehrliche Abschlussantwort auf Deutsch (nur wenn done oder fail true ist)"
+  "summary": "Direkte Antwort oder ehrliche Abschlussmeldung auf Deutsch (nur wenn done oder fail true ist)"
 }
 """.trimIndent()
 
@@ -146,7 +150,6 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
         phase: String,
         onStatus: (String) -> Unit
     ): AgentPlanResponse = withContext(Dispatchers.IO) {
-        // Save tokens/quota: only send full installedApps list on Round 1 or when explicitly needed
         val appsBlock = if (includeAppList) {
             "\nINSTALLIERTE APPS (für open_app):\n${AuraStorage.getInstalledApps(ctx).joinToString(", ").take(2800)}\n"
         } else ""
@@ -157,12 +160,10 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
 
         val mem = AuraStorage.getSessionMemory(ctx)
         val memBlock = if (mem.isNotEmpty() && round == 1) {
-            "\nSESSION-GEDÄCHTNIS:\n" + mem.mapIndexed { i, m ->
-                "${i + 1}. \"${m.goal}\" -> \"${m.summary}\""
-            }.joinToString("\n") + "\n"
+            "\nSESSION-GEDÄCHTNIS:\n" + mem.mapIndexed { i, m -> "${i + 1}. \"${m.goal}\" -> \"${m.summary}\"" }.joinToString("\n") + "\n"
         } else ""
 
-        val criteriaText = if (successCriteria.isEmpty()) "(Bitte jetzt in 'success_criteria' definieren!)"
+        val criteriaText = if (successCriteria.isEmpty()) "(Bei App-Aufgaben jetzt in 'success_criteria' definieren; bei Direktantwort leer lassen)"
         else successCriteria.mapIndexed { i, c -> "[ ] ${i + 1}. $c" }.joinToString("\n")
 
         val planText = if (plan.isEmpty()) "(Noch kein Plan)" else plan.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
@@ -178,7 +179,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
         val userPrompt = """
 ZIEL: $goal
 $knowledgeBlock$appsBlock$memBlock
-ERFOLGSKRITERIEN (ALLE müssen erfüllt sein vor done:true!):
+ERFOLGSKRITERIEN:
 $criteriaText
 
 PLAN:
@@ -235,7 +236,7 @@ $elemText
                     if (res.code == 429) {
                         val fb = AuraStorage.getNextFallbackModel(activeModel)
                         if (fb != null && attempt < maxAttempts) {
-                            onStatus("Limit bei $activeModel – wechsle auf $fb...")
+                            onStatus("Wechsle auf $fb (API-Limit)…")
                             activeModel = fb
                             delay(1200L * attempt)
                             return@use
@@ -243,7 +244,7 @@ $elemText
                         throw RuntimeException("API-Limit (429) erreicht – bitte kurz warten.")
                     }
                     if (res.code == 503 && attempt < maxAttempts) {
-                        onStatus("API kurz ausgelastet – Versuch ${attempt + 1}...")
+                        onStatus("API kurz ausgelastet – Versuch ${attempt + 1}…")
                         delay(1800L * attempt)
                         return@use
                     }

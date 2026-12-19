@@ -89,12 +89,14 @@ class AuraAgentEngine(
         var prevSnapshot: ScreenSnapshot? = null
         var needAppList = true
         var lastApiCallTs = 0L
+        var lastThought = ""
 
         try {
             resolveFastPath(goal)?.let { (url, reason) ->
                 val a11y = AuraAccessibilityService.instance
                 if (a11y != null && a11y.openUrlFastPath(url)) {
                     history.add("FAST_PATH -> $url")
+                    lastThought = reason
                     uiCallback.onHudUpdate(true, 1, maxRounds, reason, "acting")
                     delay(1400)
                 }
@@ -115,17 +117,17 @@ class AuraAgentEngine(
                     maxRounds += 10
                 }
 
-                // Proactive pacing: at least 1.1s between API calls to avoid 429 bursts
                 val elapsed = System.currentTimeMillis() - lastApiCallTs
                 if (lastApiCallTs > 0 && elapsed < 1100L) delay(1100L - elapsed)
 
                 val a11y = AuraAccessibilityService.instance
                     ?: throw RuntimeException("Bedienungshilfe wurde getrennt.")
 
-                uiCallback.onHudUpdate(true, round, maxRounds, "Ich überlege den nächsten Schritt...", "thinking")
+                // Keep lastThought visible while thinking so the user can actually read it!
+                val displayMsg = lastThought.ifBlank { "Ich schaue mir deine Anfrage an…" }
+                uiCallback.onHudUpdate(true, round, maxRounds, displayMsg, "thinking")
 
                 val rawSnap = a11y.captureScreenSnapshot(null, round)
-                // Smart Vision: only take screenshot on Round 1, Escalation, Verification, or sparse UI (< 6 elements)
                 val shouldTakeVision = cfg.visionEnabled && (round == 1 || escalateNext || verifiedOnce || rawSnap.elements.size < 6)
                 val snapshot = if (shouldTakeVision) {
                     rawSnap.copy(screenshotBase64 = a11y.takeVisionScreenshotBase64())
@@ -154,14 +156,16 @@ class AuraAgentEngine(
                     successCriteria.addAll(response.successCriteria.take(5))
                 }
                 if (response.saveNote.isNotBlank()) notes.add(response.saveNote.take(600))
+                if (response.thought.isNotBlank()) lastThought = response.thought
 
-                uiCallback.onHudUpdate(true, round, maxRounds, response.thought, "acting")
+                uiCallback.onHudUpdate(true, round, maxRounds, lastThought, "acting")
 
                 if (response.done) {
-                    // Strict Completion Audit: if criteria exist and we haven't audited yet, force 1 honest check
-                    if (!verifiedOnce && round < maxRounds && successCriteria.isNotEmpty()) {
+                    // Direct Answer on Round 1 (no actions taken, pure Q&A) -> accept immediately!
+                    val isDirectAnswer = (round == 1 && history.isEmpty() && response.actions.isEmpty())
+                    if (!isDirectAnswer && !verifiedOnce && round < maxRounds && successCriteria.isNotEmpty()) {
                         verifiedOnce = true
-                        history.add("STRENGER ABSCHLUSS-CHECK: Prüfe JEDES Kriterium aus ERFOLGSKRITERIEN am aktuellen Bildschirm! Wurde die Nachricht wirklich gesendet (Senden-Button gedrückt)? Hat die Playlist einen Namen & Lieder? Wenn noch etwas fehlt, setze done:false und führe die fehlenden Schritte jetzt aus!")
+                        history.add("STRENGER ABSCHLUSS-CHECK: Prüfe JEDES Kriterium aus ERFOLGSKRITERIEN am aktuellen Bildschirm! Wenn noch etwas fehlt, setze done:false und erledige es jetzt.")
                         delay(450)
                         continue
                     }
@@ -221,6 +225,18 @@ class AuraAgentEngine(
                         "tap_at" -> {
                             val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
                             history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
+                        }
+                        "long_press" -> {
+                            val id = act.id ?: continue
+                            val label = a11y.getElementLabel(id)
+                            val ok = a11y.longPressElement(id)
+                            history.add("long_press [#$id \"$label\"] -> ${if (ok) "ok" else "fail"}")
+                            delay(500)
+                        }
+                        "long_press_at" -> {
+                            val ok = a11y.longPressAtNormalized(act.x ?: 0.5, act.y ?: 0.35)
+                            history.add("long_press_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
+                            delay(500)
                         }
                         "type" -> {
                             val id = act.id ?: continue

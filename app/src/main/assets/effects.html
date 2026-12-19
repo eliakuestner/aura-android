@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA Fullscreen Cloud</title>
+  <title>AURA Fullscreen Morph & Aura</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -16,15 +16,15 @@
     }
     body.state-listening .edge-glow {
       opacity: 1;
-      box-shadow: inset 0 0 22px rgba(167,243,208,0.60), inset 0 0 68px rgba(52,211,153,0.44), inset 0 0 135px rgba(16,185,129,0.24);
+      box-shadow: inset 0 0 22px rgba(167,243,208,0.62), inset 0 0 68px rgba(52,211,153,0.46), inset 0 0 140px rgba(16,185,129,0.26);
     }
     body.state-thinking .edge-glow {
       opacity: 1;
-      box-shadow: inset 0 0 24px rgba(221,214,254,0.64), inset 0 0 72px rgba(167,139,250,0.48), inset 0 0 145px rgba(124,58,237,0.28);
+      box-shadow: inset 0 0 24px rgba(221,214,254,0.66), inset 0 0 74px rgba(167,139,250,0.50), inset 0 0 150px rgba(124,58,237,0.28);
     }
     body.state-acting .edge-glow {
       opacity: 1;
-      box-shadow: inset 0 0 22px rgba(186,230,253,0.60), inset 0 0 68px rgba(56,189,248,0.44), inset 0 0 135px rgba(14,165,233,0.24);
+      box-shadow: inset 0 0 22px rgba(186,230,253,0.62), inset 0 0 68px rgba(56,189,248,0.46), inset 0 0 140px rgba(14,165,233,0.26);
     }
     #morphCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
   </style>
@@ -35,7 +35,7 @@
   <script>
     const canvas = document.getElementById("morphCanvas");
     const ctx = canvas.getContext("2d");
-    let mode = "idle", morphTime = 0, masterOpacity = 0, rafId = null;
+    let mode = "idle", morphTime = 0, masterOpacity = 0, morphFieldOpacity = 0, rafId = null;
     let currentHue = 202;
     const MODE_HUES = { idle: 202, listening: 152, thinking: 268, acting: 202 };
 
@@ -48,44 +48,155 @@
     window.addEventListener("resize", resize);
     resize();
 
-    function drawCloudLobe(cx, cy, rx, ry, hue, alpha) {
-      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(rx, ry));
-      g.addColorStop(0, `hsla(${hue}, 96%, 78%, ${alpha.toFixed(3)})`);
-      g.addColorStop(0.5, `hsla(${hue + 14}, 90%, 58%, ${(alpha * 0.55).toFixed(3)})`);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(1, ry / rx);
+    // Organic multi-harmonic Bezier blob translated to the top edge (around the punch-hole camera)
+    function traceTopBlob(cx, cy, rx, ry, t, phase, wobble) {
+      const N = 14, pts = [];
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        const deform =
+          Math.sin(a * 2 + t * 1.2 + phase) * (wobble * 0.55) +
+          Math.cos(a * 3 - t * 1.5 + phase * 1.6) * (wobble * 0.35) +
+          Math.sin(a * 5 + t * 0.9 - phase) * (wobble * 0.18);
+        pts.push({
+          x: cx + Math.cos(a) * (rx + deform * 1.8),
+          y: cy + Math.sin(a) * (ry + deform)
+        });
+      }
       ctx.beginPath();
-      ctx.arc(0, 0, rx, 0, Math.PI * 2);
-      ctx.fillStyle = g;
-      ctx.fill();
-      ctx.restore();
+      for (let i = 0; i < N; i++) {
+        const p0 = pts[(i - 1 + N) % N], p1 = pts[i], p2 = pts[(i + 1) % N], p3 = pts[(i + 2) % N];
+        if (i === 0) ctx.moveTo(p1.x, p1.y);
+        ctx.bezierCurveTo(
+          p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
+          p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
+          p2.x, p2.y
+        );
+      }
+      ctx.closePath();
     }
 
     function renderLoop() {
       const w = window.innerWidth, h = window.innerHeight;
       const active = mode !== "idle";
-      masterOpacity += ((active ? 1 : 0) - masterOpacity) * (active ? 0.09 : 0.05);
+      const showMorph = mode === "thinking" || mode === "listening";
+
+      masterOpacity += ((active ? 1 : 0) - masterOpacity) * (active ? 0.08 : 0.05);
+      morphFieldOpacity += ((showMorph ? 1 : 0) - morphFieldOpacity) * (showMorph ? 0.06 : 0.04);
       currentHue += ((MODE_HUES[mode] || 202) - currentHue) * 0.08;
+
       ctx.clearRect(0, 0, w, h);
 
-      if (!active && masterOpacity < 0.01) { masterOpacity = 0; rafId = null; return; }
+      if (!active && masterOpacity < 0.01) {
+        masterOpacity = 0; morphFieldOpacity = 0; rafId = null; return;
+      }
 
       const alpha = masterOpacity;
-      morphTime += (mode === "thinking" ? 0.036 : 0.024);
+      morphTime += (mode === "thinking" ? 0.034 : 0.024);
       const t = morphTime;
       const ox = w * 0.5;
-      const camY = 18; // Zentriert direkt um die Frontkamera
+      const camY = 12;
+      const h1 = Math.round(currentHue);
+      const h2 = Math.round(currentHue + 24);
+      const h3 = Math.round(currentHue - 18);
 
-      // Große, mehrschichtige organische Wolke, die um die Kamera herum von oben hereinfließt
+      // 1. Fullscreen 3D Liquid Morphing Wave & Shimmer Field (when thinking or listening)
+      if (morphFieldOpacity > 0.01) {
+        const mAlpha = morphFieldOpacity;
+        const maxR = Math.hypot(w * 0.5, h);
+
+        ctx.save();
+        for (let i = 0; i < 3; i++) {
+          const progress = ((t * 0.22 + i / 3) % 1);
+          const baseR = progress * maxR * 1.08;
+          const env = Math.sin(progress * Math.PI);
+          const fillA = env * 0.12 * mAlpha;
+          const strokeA = env * 0.26 * mAlpha;
+
+          const band = 110 + env * 50;
+          const g = ctx.createRadialGradient(ox, camY, Math.max(0, baseR - band), ox, camY, baseR + band);
+          g.addColorStop(0, `hsla(${h1}, 95%, 75%, 0)`);
+          g.addColorStop(0.5, `hsla(${h1}, 95%, 72%, ${fillA.toFixed(4)})`);
+          g.addColorStop(0.68, `hsla(${h2}, 90%, 72%, ${(fillA * 0.7).toFixed(4)})`);
+          g.addColorStop(1, `hsla(${h1}, 95%, 75%, 0)`);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.beginPath();
+          const segs = 44;
+          for (let s = 0; s <= segs; s++) {
+            const ang = (s / segs) * Math.PI;
+            const wobble = Math.sin(ang * 4 + t * 1.4 + i * 2.1) * 24 + Math.cos(ang * 6 - t * 1.8 + i) * 14;
+            const r = Math.max(0, baseR + wobble * env);
+            const x = ox + Math.cos(ang) * r, y = camY + Math.sin(ang) * r;
+            if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = `hsla(${h1}, 98%, 86%, ${strokeA.toFixed(4)})`;
+          ctx.lineWidth = 14 * env + 3;
+          ctx.filter = "blur(9px)";
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 3D-warped undulating shimmer dots across the entire screen
+        const spacing = 36;
+        const cols = Math.ceil(w / spacing) + 1;
+        const rows = Math.ceil(h / spacing) + 1;
+        for (let r = 0; r < rows; r++) {
+          const by = r * spacing;
+          for (let c = 0; c < cols; c++) {
+            const bx = c * spacing;
+            const dx = bx - ox, dy = by - camY;
+            const dist = Math.hypot(dx, dy) || 1;
+            const ang = Math.atan2(dy, dx);
+            const radialWarp = dist + Math.sin(ang * 3 + t * 1.2) * 32 + Math.cos(ang * 2 - t * 0.9) * 20;
+            const w1 = Math.sin(radialWarp * 0.015 - t * 2.4);
+            const w2 = Math.cos(bx * 0.010 + Math.sin(by * 0.009 + t * 1.1) * 1.7 - t * 1.4);
+            const height = w1 * 0.62 + w2 * 0.38;
+            const crest = Math.max(0, height);
+            if (crest < 0.14) continue;
+
+            const px = bx + (dx / dist) * (height * 11) - (dy / dist) * (w2 * 5);
+            const py = by + (dy / dist) * (height * 11) + (dx / dist) * (w2 * 5);
+            const rad = 0.9 + Math.pow(crest, 1.2) * 2.0;
+            const dotA = Math.pow(crest, 1.15) * 0.42 * mAlpha;
+            ctx.fillStyle = `hsla(${Math.round(currentHue + w2 * 22)}, 96%, 88%, ${dotA.toFixed(3)})`;
+            ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+
+      // 2. Organic Wabbling Top-Edge Aura (translated from the original organic orb to the top edge)
+      const wobble = 11 + (mode === "thinking" ? 6 : 2);
+
+      // Outer diffused mist layer
       ctx.save();
+      ctx.filter = "blur(18px)";
+      traceTopBlob(ox, camY, w * 0.44, 56, t * 0.9, 0.0, wobble * 1.2);
+      const gOuter = ctx.createRadialGradient(ox + Math.cos(t * 0.7) * 18, camY + 6, 8, ox, camY + 12, w * 0.5);
+      gOuter.addColorStop(0, `hsla(${h1}, 95%, 72%, ${(0.85 * alpha).toFixed(3)})`);
+      gOuter.addColorStop(0.55, `hsla(${h2}, 90%, 56%, ${(0.55 * alpha).toFixed(3)})`);
+      gOuter.addColorStop(1, `hsla(${h3}, 88%, 50%, 0)`);
+      ctx.fillStyle = gOuter; ctx.fill();
+      ctx.restore();
+
+      // Counter-morphing liquid plasma body
+      ctx.save();
+      ctx.filter = "blur(10px)";
       ctx.globalCompositeOperation = "screen";
-      drawCloudLobe(ox + Math.sin(t * 0.9) * 34, camY + 8, w * 0.58, 125, Math.round(currentHue), 0.62 * alpha);
-      drawCloudLobe(ox - 58 + Math.cos(t * 1.2) * 26, camY + 18, w * 0.36, 95, Math.round(currentHue - 18), 0.48 * alpha);
-      drawCloudLobe(ox + 58 + Math.sin(t * 1.3 + 1.4) * 26, camY + 16, w * 0.36, 95, Math.round(currentHue + 24), 0.48 * alpha);
-      // Leuchtender Halo direkt rund um die Kamera
-      drawCloudLobe(ox, camY, 64 + Math.sin(t * 2.0) * 8, 52 + Math.cos(t * 1.8) * 6, Math.round(currentHue - 6), 0.72 * alpha);
+      traceTopBlob(ox + Math.sin(t * 1.1) * 16, camY + 4, w * 0.30, 38, t * 1.15, 2.2, wobble);
+      const gMid = ctx.createRadialGradient(ox, camY + 4, 4, ox, camY + 10, w * 0.34);
+      gMid.addColorStop(0, `hsla(${h3}, 100%, 88%, ${(0.88 * alpha).toFixed(3)})`);
+      gMid.addColorStop(0.55, `hsla(${h1}, 94%, 64%, ${(0.65 * alpha).toFixed(3)})`);
+      gMid.addColorStop(1, `hsla(${h2}, 90%, 60%, 0)`);
+      ctx.fillStyle = gMid; ctx.fill();
+
+      // Bright organic core directly around the punch-hole camera
+      traceTopBlob(ox, camY + 6, 56, 26, t * 1.35, 4.1, wobble * 0.55);
+      const gCore = ctx.createRadialGradient(ox, camY + 6, 2, ox, camY + 6, 62);
+      gCore.addColorStop(0, `rgba(255, 255, 255, ${(0.82 * alpha).toFixed(3)})`);
+      gCore.addColorStop(0.6, `hsla(${h1}, 100%, 85%, ${(0.48 * alpha).toFixed(3)})`);
+      gCore.addColorStop(1, `hsla(${h1}, 95%, 70%, 0)`);
+      ctx.fillStyle = gCore; ctx.fill();
       ctx.restore();
 
       rafId = requestAnimationFrame(renderLoop);

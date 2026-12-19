@@ -89,7 +89,7 @@ class AuraAccessibilityService : AccessibilityService() {
             val validBounds = rect.width() >= 8 && rect.height() >= 8 &&
                 rect.bottom > 0 && rect.top < screenH && rect.right > 0 && rect.left < screenW
 
-            val isInteractive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable
+            val isInteractive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable || node.isLongClickable
             if (validBounds && isInteractive && (label.isNotBlank() || node.isEditable)) {
                 val id = idCounter++
                 nodeMap[id] = node
@@ -157,20 +157,34 @@ class AuraAccessibilityService : AccessibilityService() {
         val node = nodeMap[id] ?: return false
         if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         val r = Rect(); node.getBoundsInScreen(r)
-        return dispatchTap(r.exactCenterX(), r.exactCenterY())
+        return dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L)
     }
 
     suspend fun tapAtNormalized(x: Double, y: Double): Boolean {
         val dm = resources.displayMetrics
         val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
         val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
-        return dispatchTap(px, py)
+        return dispatchTap(px, py, 65L)
+    }
+
+    suspend fun longPressElement(id: Int): Boolean {
+        val node = nodeMap[id] ?: return false
+        if (node.isLongClickable && node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
+        val r = Rect(); node.getBoundsInScreen(r)
+        return dispatchTap(r.exactCenterX(), r.exactCenterY(), 780L)
+    }
+
+    suspend fun longPressAtNormalized(x: Double, y: Double): Boolean {
+        val dm = resources.displayMetrics
+        val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
+        val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
+        return dispatchTap(px, py, 780L)
     }
 
     suspend fun typeIntoElement(id: Int, text: String): Boolean {
         val node = nodeMap[id] ?: return false
         val r = Rect(); node.getBoundsInScreen(r)
-        dispatchTap(r.exactCenterX(), r.exactCenterY())
+        dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L)
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
@@ -218,9 +232,9 @@ class AuraAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private suspend fun dispatchTap(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
+    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean = suspendCancellableCoroutine { cont ->
         val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
         val ok = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
             override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }

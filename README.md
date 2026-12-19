@@ -1,7 +1,6 @@
-# AURA Android Agent v0.9.0 (Punch-Hole Edition)
+# AURA Android Agent v1.0.0
 
-- **Unsichtbarer Punch-Hole-Trigger:** Kein störender schwebender Kreis mehr – tippe einfach oben in der Mitte auf deine Frontkamera.
-- **Auto-Voice & Live-Transkription:** Nach dem Tippen startet die Spracherkennung sofort, zeigt deinen gesprochenen Text live in einem mehrzeiligen Textfeld an und schickt automatisch ab (oder du tippst ins Feld und schreibst).
-- **3-Farben-Aurora über den gesamten Bildschirm (inkl. Navigationsleiste dank `fitInsetsTypes = 0`):** Grün = Zuhören · Lila = Denken · Blau = Handeln.
-- **Verlässlicher Abschluss (`success_criteria`):** AURA definiert vorab messbare Endbedingungen und prüft sie am Bildschirm, bevor `done: true` akzeptiert wird.
-- **Sparsamere API-Nutzung:** App-Liste nur in Runde 1, smarte Vision-Screenshots nur bei Bedarf, 1.1s Pacing & Dual-Pool + Gemma Fallback.
+- **Gedanken-Pille unten (kontraststark & unüberdeckt):** Die Live-Gedanken und Ergebnis-Karten sitzen jetzt unten über der Navigationsleiste auf einer kontrastreichen, dunklen Glass-Oberfläche – sie verdecken keine Suchleisten mehr, und der letzte Gedanke bleibt während des Nachdenkens lesbar stehen.
+- **Wabernde Top-Edge-Aura + Vollbild-3D-Morph + Edge-Glow:** Organische Bezier-Aura am oberen Bildschirmrand (Grün = Zuhören · Lila = Denken · Blau = Handeln) kombiniert mit dem Vollbild-3D-Liquid-Morphing-Feld.
+- **Android & One UI OS-Wissen + `long_press`:** Kennt Gesten wie Long-Press auf leere Homescreen-Flächen für Widgets, Schnelleinstellungen & App-Drawer.
+- **Direktantworten:** Reine Wissensfragen beantwortet AURA sofort in Runde 1 ohne Umweg über Chrome/Google.
