@@ -24,11 +24,11 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Install Android 17 SDK (API 37)
+      - name: Install Android 16 SDK (API 36)
         run: |
           SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-          "$SDKMGR" "platforms;android-37"
+          "$SDKMGR" "platforms;android-36"
 
       - name: Cache Debug Keystore
         uses: actions/cache@v4
