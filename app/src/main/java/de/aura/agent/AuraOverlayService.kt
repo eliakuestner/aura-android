@@ -270,9 +270,10 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
     private fun positionThoughtPill(atTop: Boolean) {
         if (thoughtContainer.visibility != View.VISIBLE) return
-        val dp = resources.displayMetrics.density
+        val dm = resources.displayMetrics
+        val dp = dm.density
         val newGravity = if (atTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        val newY = if (atTop) (52 * dp).toInt() else (54 * dp).toInt()
+        val newY = if (atTop) (dm.heightPixels * 0.28f).toInt() else (54 * dp).toInt()
         if (thoughtParams.gravity != newGravity || thoughtParams.y != newY) {
             thoughtParams.gravity = newGravity
             thoughtParams.y = newY
@@ -331,7 +332,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 }
                 "confirm" -> {
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (180 * dp).toInt()
+                    hudParams.height = (260 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -391,10 +392,12 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     }
 
     override fun onAskConfirm(label: String) {
+        mainHandler.post { thoughtContainer.visibility = View.GONE }
         evalHud("window.AuraUI && window.AuraUI.showConfirm(${JSONObject.quote(label)});")
     }
 
     override fun onAskContinue(message: String) {
+        mainHandler.post { thoughtContainer.visibility = View.GONE }
         evalHud("window.AuraUI && window.AuraUI.showContinue(${JSONObject.quote(message)});")
     }
 
@@ -486,7 +489,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v2.0 bereit")
+            .setContentTitle("AURA v2.0.1 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

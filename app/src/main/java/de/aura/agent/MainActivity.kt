@@ -2,7 +2,11 @@ package de.aura.agent
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -125,6 +129,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         @JavascriptInterface fun clearMemory() = AuraStorage.clearSessionMemory(this@MainActivity)
+        @JavascriptInterface fun getDebugReportsJson(): String = AuraDebugLogger.getReportsJson(this@MainActivity)
+        @JavascriptInterface fun clearDebugReports() = AuraDebugLogger.clearReports(this@MainActivity)
+        @JavascriptInterface fun copyDebugReport(runId: String): Boolean {
+            val txt = AuraDebugLogger.formatReportAsText(this@MainActivity, runId) ?: return false
+            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cb.setPrimaryClip(ClipData.newPlainText("AURA Debug", txt))
+            runOnUiThread { Toast.makeText(this@MainActivity, "Debug-Bericht kopiert.", Toast.LENGTH_SHORT).show() }
+            return true
+        }
         @JavascriptInterface fun testApi(json: String) {
             val cfg = AuraStorage.configFromJson(json)
             scope.launch {

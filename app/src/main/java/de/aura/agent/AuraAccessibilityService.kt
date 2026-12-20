@@ -2,6 +2,9 @@ package de.aura.agent
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -41,6 +44,12 @@ data class ScreenSnapshot(
     val keyboardOpen: Boolean = false
 )
 
+data class TypeResult(
+    val typedOk: Boolean,
+    val submittedOk: Boolean,
+    val detail: String
+)
+
 class AuraAccessibilityService : AccessibilityService() {
 
     companion object {
@@ -59,7 +68,6 @@ class AuraAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Real-time keyboard detection: immediately glide thought pill to top when keyboard opens!
         val kbNow = isKeyboardOpen()
         if (kbNow != lastKeyboardOpen) {
             lastKeyboardOpen = kbNow
@@ -141,28 +149,28 @@ class AuraAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return withTimeoutOrNull(4500L) {
             suspendCancellableCoroutine { cont ->
-            try {
-                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        try {
-                            val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                            screenshot.hardwareBuffer.close()
-                            if (hwBitmap == null) { if (cont.isActive) cont.resume(null); return }
-                            val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                            hwBitmap.recycle()
-                            val targetW = 480
-                            val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
-                            val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
-                            if (scaled !== soft) soft.recycle()
-                            val baos = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
-                            scaled.recycle()
-                            if (cont.isActive) cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
-                        } catch (_: Exception) { cont.resume(null) }
-                    }
-                    override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
-                })
-            } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
+                try {
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            try {
+                                val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                screenshot.hardwareBuffer.close()
+                                if (hwBitmap == null) { if (cont.isActive) cont.resume(null); return }
+                                val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                hwBitmap.recycle()
+                                val targetW = 480
+                                val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
+                                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
+                                if (scaled !== soft) soft.recycle()
+                                val baos = ByteArrayOutputStream()
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
+                                scaled.recycle()
+                                if (cont.isActive) cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
+                            } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
+                        }
+                        override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
+                    })
+                } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
             }
         }
     }
@@ -224,19 +232,78 @@ class AuraAccessibilityService : AccessibilityService() {
         return withSmartDodge(py) { dispatchTap(px, py, 780L) }
     }
 
-    suspend fun typeIntoElement(id: Int, text: String, submit: Boolean = false): Pair<Boolean, Boolean> {
-        val node = nodeMap[id] ?: return Pair(false, false)
-        val r = Rect(); node.getBoundsInScreen(r)
-        withSmartDodge(r.exactCenterY()) { dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L) }
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    private fun findEditableChild(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
+        if (node == null || depth > 5) return null
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            val found = findEditableChild(node.getChild(i), depth + 1)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    suspend fun typeIntoElement(id: Int?, text: String, submit: Boolean = false): TypeResult {
+        val focusedNode = try { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
+        val mappedNode = if (id != null) nodeMap[id] else null
+
+        // Resolve the actual editable EditText: prefer editable mapped node -> editable child -> already-focused input!
+        val target: AccessibilityNodeInfo = when {
+            mappedNode != null && mappedNode.isEditable -> mappedNode
+            mappedNode != null && findEditableChild(mappedNode) != null -> findEditableChild(mappedNode)!!
+            focusedNode != null && focusedNode.isEditable -> focusedNode
+            mappedNode != null -> mappedNode
+            focusedNode != null -> focusedNode
+            else -> return TypeResult(false, false, "Kein Eingabefeld gefunden (id=$id, focus=null)")
+        }
+
+        val targetClass = target.className?.toString()?.substringAfterLast('.') ?: "View"
+
+        // Only tap the field if it is NOT already focused (prevents accidental unfocus/overlay collision!)
+        if (!target.isFocused) {
+            val r = Rect(); target.getBoundsInScreen(r)
+            if (r.width() > 4 && r.height() > 4) {
+                withSmartDodge(r.exactCenterY()) { dispatchTap(r.exactCenterX(), r.exactCenterY(), 65L) }
+                delay(180)
+            }
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            delay(100)
+        }
+
+        // Method 1: Native ACTION_SET_TEXT
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        val typedOk = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var typedOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var methodUsed = "SET_TEXT"
+
+        // Method 2: Fallback via focused node if mapped node rejected SET_TEXT
+        if (!typedOk && focusedNode != null && focusedNode !== target) {
+            typedOk = focusedNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (typedOk) methodUsed = "FOCUS_SET_TEXT"
+        }
+
+        // Method 3: Clipboard + ACTION_PASTE fallback (essential for custom search bars like YouTube Music / ReVanced!)
+        if (!typedOk) {
+            try {
+                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(ClipData.newPlainText("AURA_INPUT", text))
+                delay(80)
+                val pasteNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: target
+                typedOk = pasteNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                methodUsed = if (typedOk) "CLIPBOARD_PASTE" else "SET_TEXT+PASTE_FAIL"
+            } catch (e: Exception) {
+                methodUsed = "PASTE_ERR(${e.message?.take(30)})"
+            }
+        }
+
+        // Submit via native ACTION_IME_ENTER if requested
         var submittedOk = false
         if (typedOk && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            delay(180)
-            submittedOk = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            delay(200)
+            val submitNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: target
+            submittedOk = submitNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }
-        return Pair(typedOk, submittedOk)
+
+        val detail = "target=$targetClass focused=${target.isFocused} method=$methodUsed typed=$typedOk submitReq=$submit imeEnter=$submittedOk"
+        return TypeResult(typedOk, submittedOk, detail)
     }
 
     suspend fun scrollScreen(direction: String): Boolean {
@@ -281,18 +348,20 @@ class AuraAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean = withTimeoutOrNull(3000L) { suspendCancellableCoroutine { cont ->
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
-        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
-            override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
-        }, null)
-        if (!ok && cont.isActive) cont.resume(false)
-    } } ?: false
+    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean = withTimeoutOrNull(3000L) {
+        suspendCancellableCoroutine { cont ->
+            val path = Path().apply { moveTo(x, y) }
+            val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
+            val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            }, null)
+            if (!ok && cont.isActive) cont.resume(false)
+        }
+    } ?: false
 
-    private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
-        withTimeoutOrNull(3000L) { suspendCancellableCoroutine { cont ->
+    private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean = withTimeoutOrNull(3000L) {
+        suspendCancellableCoroutine { cont ->
             val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
             val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
             val ok = dispatchGesture(gesture, object : GestureResultCallback() {
@@ -300,5 +369,6 @@ class AuraAccessibilityService : AccessibilityService() {
                 override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
             }, null)
             if (!ok && cont.isActive) cont.resume(false)
-        } } ?: false
+        }
+    } ?: false
 }

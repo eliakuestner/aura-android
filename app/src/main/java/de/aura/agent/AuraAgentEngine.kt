@@ -67,6 +67,7 @@ class AuraAgentEngine(
         confirmDeferred?.complete(false); confirmDeferred = null
         continueDeferred?.complete(false); continueDeferred = null
         if (!silent) {
+            AuraDebugLogger.finishRun(context, "Gestoppt", "Vom Nutzer über Stopp-Button abgebrochen.")
             uiCallback.onHudUpdate(false, 0, "", "idle", false)
             uiCallback.onToast("Gestoppt.", "info")
         }
@@ -81,6 +82,8 @@ class AuraAgentEngine(
     }
 
     private suspend fun runLoop(rawGoal: String, cfg: AuraConfig, prevCtx: PreviousRunContext?) {
+        AuraDebugLogger.startRun(context, rawGoal)
+
         val effectiveGoal = if (prevCtx != null) {
             "FOLGEAUFTRAG aufbauend auf vorherigem Auftrag (\"${prevCtx.goal}\" -> Ergebnis: \"${prevCtx.summary}\"): $rawGoal"
         } else rawGoal
@@ -101,6 +104,7 @@ class AuraAgentEngine(
         var escalateNext = false
         var lastActionSig = ""
         var stuckStreak = 0
+        var lastFailureReason = ""
         var prevSnapshot: ScreenSnapshot? = null
         var lastApiCallTs = 0L
         var lastThought = ""
@@ -113,19 +117,22 @@ class AuraAgentEngine(
                 if (stuckStreak >= 3 || round > hardSafetyCap) {
                     val def = CompletableDeferred<Boolean>()
                     continueDeferred = def
-                    val promptMsg = if (stuckStreak >= 3) {
-                        "Ich komme gerade nicht weiter – trotzdem weitermachen?"
-                    } else {
-                        "$hardSafetyCap Schritte erreicht – weitermachen?"
+                    val promptMsg = when {
+                        stuckStreak >= 3 && lastFailureReason.isNotBlank() -> "$lastFailureReason – weitermachen?"
+                        stuckStreak >= 3 -> "Keine Veränderung nach 3 Versuchen – weitermachen?"
+                        else -> "$hardSafetyCap Schritte erreicht – weitermachen?"
                     }
+                    AuraDebugLogger.log(context, "STUCK", "Pausiert bei Runde $round: $promptMsg")
                     uiCallback.onAskContinue(promptMsg)
                     val more = def.await()
                     if (!more) {
                         finishedCleanly = true
+                        AuraDebugLogger.finishRun(context, "Pausiert", promptMsg)
                         uiCallback.onHudUpdate(false, 0, "", "idle", false)
                         uiCallback.onToast("Pausiert.", "info")
                         return
                     }
+                    AuraDebugLogger.log(context, "STUCK", "Nutzer hat 'Weiter' gewählt -> Eskalation aktiv.")
                     stuckStreak = 0
                     escalateNext = true
                     forceVisionNext = true
@@ -146,9 +153,14 @@ class AuraAgentEngine(
                     round == 1 || forceVisionNext || escalateNext || completionGuardRejects > 0 || rawSnap.elements.size < 6
                 )
                 forceVisionNext = false
-                val snapshot = if (shouldTakeVision) {
-                    rawSnap.copy(screenshotBase64 = a11y.takeVisionScreenshotBase64())
-                } else rawSnap
+                val screenshot = if (shouldTakeVision) a11y.takeVisionScreenshotBase64() else null
+                val snapshot = rawSnap.copy(screenshotBase64 = screenshot)
+
+                AuraDebugLogger.log(
+                    context,
+                    "R$round",
+                    "App=${snapshot.packageName} | Elemente=${snapshot.elements.size} | KB=${snapshot.keyboardOpen} | Vision=${screenshot != null}"
+                )
 
                 val phase = when {
                     escalateNext -> "escalate"
@@ -164,7 +176,10 @@ class AuraAgentEngine(
                     snapshot = snapshot, prevSnapshot = prevSnapshot,
                     plan = plan, successCriteria = successCriteria,
                     notes = notes, history = history, phase = phase
-                ) { status -> uiCallback.onHudUpdate(true, round, status, "thinking", preferTop) }
+                ) { status ->
+                    AuraDebugLogger.log(context, "API", status)
+                    uiCallback.onHudUpdate(true, round, status, "thinking", preferTop)
+                }
 
                 prevSnapshot = snapshot
                 if (plan.isEmpty() && response.plan.isNotEmpty()) plan.addAll(response.plan.take(6))
@@ -174,6 +189,11 @@ class AuraAgentEngine(
                 if (response.saveNote.isNotBlank()) notes.add(response.saveNote.take(600))
                 if (response.thought.isNotBlank()) lastThought = response.thought
 
+                AuraDebugLogger.log(
+                    context,
+                    "AI",
+                    "Gedanke: \"${response.thought}\" | done=${response.done} | fail=${response.fail} | Aktionen=${response.actions.size}"
+                )
                 uiCallback.onHudUpdate(true, round, lastThought, "acting", preferTop)
 
                 if (response.done) {
@@ -198,6 +218,7 @@ class AuraAgentEngine(
                                 }
                                 append("Erst wenn wirklich nichts mehr offen ist, antworte erneut mit done:true.")
                             }
+                            AuraDebugLogger.log(context, "GUARD", "done:true geprüft (#$completionGuardRejects) | offene Buttons: ${btnList.ifBlank { "keine" }}")
                             history.add(guardReason)
                             delay(420)
                             continue
@@ -208,15 +229,18 @@ class AuraAgentEngine(
                     lastRunContext = PreviousRunContext(rawGoal, msg, notes.toList())
                     AuraStorage.saveSessionMemory(context, rawGoal, msg, snapshot.packageName, response.entities)
                     finishedCleanly = true
+                    AuraDebugLogger.finishRun(context, "Erledigt", msg)
                     uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onResult(msg, cfg.ttsEnabled)
                     return
                 }
 
                 if (response.fail) {
+                    val msg = response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }
                     finishedCleanly = true
+                    AuraDebugLogger.finishRun(context, "Fehler", msg)
                     uiCallback.onHudUpdate(false, round, "", "idle", false)
-                    uiCallback.onToast(response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }, "error")
+                    uiCallback.onToast(msg, "error")
                     return
                 }
 
@@ -224,6 +248,8 @@ class AuraAgentEngine(
                 val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}:${it.query}:${it.contact}" }
                 if (actions.isNotEmpty() && sig == lastActionSig) {
                     stuckStreak++
+                    lastFailureReason = "Aktion wiederholt sich ohne Fortschritt"
+                    AuraDebugLogger.log(context, "LOOP", "Wiederholte Aktion ($stuckStreak/3): $sig")
                     history.add("LOOP_HINWEIS: Dieselbe Aktion wurde wiederholt (Versuch $stuckStreak/3). Wähle eine andere Strategie.")
                     escalateNext = true
                     forceVisionNext = true
@@ -233,6 +259,7 @@ class AuraAgentEngine(
 
                 if (actions.isEmpty()) {
                     finishedCleanly = true
+                    AuraDebugLogger.finishRun(context, "Fehler", "Keine ausführbare Aktion erhalten.")
                     uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onToast("Keine ausführbare Aktion erhalten.", "error")
                     return
@@ -258,10 +285,12 @@ class AuraAgentEngine(
                     }
 
                     if (toolRes != null) {
+                        AuraDebugLogger.log(context, "TOOL", toolRes.log)
                         history.add(toolRes.log)
                         if (toolRes.askUserDirectly != null) {
                             lastRunContext = PreviousRunContext(rawGoal, toolRes.askUserDirectly, notes.toList())
                             finishedCleanly = true
+                            AuraDebugLogger.finishRun(context, "Rückfrage", toolRes.askUserDirectly)
                             uiCallback.onHudUpdate(false, round, "", "idle", false)
                             uiCallback.onResult(toolRes.askUserDirectly, cfg.ttsEnabled)
                             return
@@ -270,6 +299,8 @@ class AuraAgentEngine(
                             anyProgress = true
                             lastActionWasUnsentType = false
                             forceVisionNext = true
+                        } else {
+                            lastFailureReason = "Tool '${act.action}' fehlgeschlagen"
                         }
                         delay(toolRes.delayAfterMs)
                         continue
@@ -295,16 +326,21 @@ class AuraAgentEngine(
                                 afterSnap.elements.size == snapshot.elements.size)
                             if (!changed) {
                                 a11y.markElementBlocked(id, round + 2)
+                                lastFailureReason = "Klick auf \"$label\" hatte keine Wirkung"
+                                AuraDebugLogger.log(context, "TAP", "NO-OP [#$id \"$label\"] (ok=$ok)")
                                 history.add("NO-OP: tap [#$id \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
                             } else {
                                 anyProgress = true
                                 lastActionWasUnsentType = false
+                                AuraDebugLogger.log(context, "TAP", "OK [#$id \"$label\"]")
                                 history.add("tap [#$id \"$label\"] -> ok")
                             }
                         }
                         "tap_at" -> {
                             val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
                             if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                            else lastFailureReason = "Koordinaten-Klick fehlgeschlagen"
+                            AuraDebugLogger.log(context, "TAP_AT", "(${act.x}, ${act.y}) -> $ok")
                             history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                         }
                         "long_press" -> {
@@ -312,29 +348,43 @@ class AuraAgentEngine(
                             val label = a11y.getElementLabel(id)
                             val ok = a11y.longPressElement(id)
                             if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                            AuraDebugLogger.log(context, "LONG", "[#$id \"$label\"] -> $ok")
                             history.add("long_press [#$id \"$label\"] -> ${if (ok) "ok" else "fail"}")
                             delay(500)
                         }
                         "long_press_at" -> {
                             val ok = a11y.longPressAtNormalized(act.x ?: 0.5, act.y ?: 0.35)
                             if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                            AuraDebugLogger.log(context, "LONG_AT", "(${act.x}, ${act.y}) -> $ok")
                             history.add("long_press_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                             delay(500)
                         }
                         "type" -> {
-                            val id = act.id ?: continue
-                            val (typedOk, submittedOk) = a11y.typeIntoElement(id, act.text, act.submit)
-                            if (typedOk) anyProgress = true
-                            lastActionWasUnsentType = typedOk && !submittedOk
-                            val subNote = if (submittedOk) " + IME_ENTER ok" else ""
-                            history.add("type [#$id] \"${act.text.take(28)}\" -> ${if (typedOk) "ok$subNote" else "fail"}")
+                            val res = a11y.typeIntoElement(act.id, act.text, act.submit)
+                            AuraDebugLogger.log(context, "TYPE", "id=${act.id} text=\"${act.text.take(36)}\" | ${res.detail}")
+                            if (res.typedOk) {
+                                anyProgress = true
+                            } else {
+                                lastFailureReason = "Texteingabe fehlgeschlagen (${res.detail.take(48)})"
+                            }
+                            lastActionWasUnsentType = res.typedOk && !res.submittedOk
+                            val subNote = if (res.submittedOk) " + IME_ENTER ok" else if (act.submit) " (IME_ENTER nicht unterstützt -> Such-Button/Lupe tippen!)" else ""
+                            history.add("type [#${act.id}] \"${act.text.take(28)}\" -> ${if (res.typedOk) "ok$subNote" else "FAIL (${res.detail})"}")
                         }
-                        "scroll" -> { a11y.scrollScreen(act.direction); anyProgress = true; history.add("scroll ${act.direction}") }
-                        "swipe" -> { a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true; history.add("swipe") }
-                        "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; history.add("back") }
-                        "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; history.add("home") }
-                        "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; history.add("recents") }
-                        "wait" -> { delay(1200); history.add("wait") }
+                        "scroll" -> {
+                            a11y.scrollScreen(act.direction); anyProgress = true
+                            AuraDebugLogger.log(context, "SCROLL", act.direction)
+                            history.add("scroll ${act.direction}")
+                        }
+                        "swipe" -> {
+                            a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true
+                            AuraDebugLogger.log(context, "SWIPE", "(${act.x},${act.y})->(${act.x2},${act.y2})")
+                            history.add("swipe")
+                        }
+                        "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; AuraDebugLogger.log(context, "SYS", "back"); history.add("back") }
+                        "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; AuraDebugLogger.log(context, "SYS", "home"); history.add("home") }
+                        "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; AuraDebugLogger.log(context, "SYS", "recents"); history.add("recents") }
+                        "wait" -> { delay(1200); AuraDebugLogger.log(context, "WAIT", "1200ms"); history.add("wait") }
                     }
                     delay(320)
                 }
@@ -350,10 +400,11 @@ class AuraAgentEngine(
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return
             finishedCleanly = true
+            val errMsg = e.message ?: "Fehler im Agent-Loop."
+            AuraDebugLogger.finishRun(context, "Fehler", errMsg)
             uiCallback.onHudUpdate(false, round, "", "idle", false)
-            uiCallback.onToast(e.message ?: "Fehler im Agent-Loop.", "error")
+            uiCallback.onToast(errMsg, "error")
         } finally {
-            // Absolute guarantee: never leave the purple Thinking overlay stuck on screen!
             if (!finishedCleanly) {
                 uiCallback.onHudUpdate(false, round, "", "idle", false)
             }

@@ -22,6 +22,8 @@
       --md-ok-fg: #6EE7B7;
       --md-err-bg: rgba(252, 165, 165, 0.14);
       --md-err-fg: #FCA5A5;
+      --md-warn-bg: rgba(253, 224, 71, 0.14);
+      --md-warn-fg: #FDE047;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     body {
@@ -29,7 +31,10 @@
       font-family: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased; min-height: 100vh;
     }
-    .wrap { max-width: 520px; margin: 0 auto; padding: 24px 18px 44px; display: flex; flex-direction: column; gap: 18px; }
+    .wrap { max-width: 520px; margin: 0 auto; padding: 24px 18px 104px; display: flex; flex-direction: column; gap: 18px; }
+    .tab-view { display: none; flex-direction: column; gap: 18px; }
+    .tab-view.active { display: flex; }
+
     .top-header { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; }
     .brand { display: flex; align-items: center; gap: 14px; }
     .brand-orb {
@@ -110,142 +115,247 @@
     .btn.primary { background: var(--md-primary-container); color: var(--md-on-primary-container); }
     .btn.secondary { background: var(--md-surface-high); color: var(--md-text); }
     .status-msg { min-height: 20px; font-size: 13px; color: var(--md-primary); text-align: center; font-weight: 500; }
+
+    /* Debug Console Tab Styles */
+    .debug-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .debug-toolbar h2 { font-size: 20px; font-weight: 700; }
+    .debug-toolbar-btns { display: flex; gap: 8px; }
+    .debug-empty {
+      padding: 36px 20px; border-radius: 28px; background: var(--md-surface);
+      text-align: center; color: var(--md-text-muted); font-size: 14px; line-height: 1.5;
+    }
+    .report-card {
+      padding: 16px 18px; border-radius: 24px; background: var(--md-surface);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; cursor: pointer; }
+    .report-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+    .report-title { font-size: 15px; font-weight: 650; color: var(--md-text); overflow-wrap: anywhere; }
+    .report-time { font-size: 12px; color: var(--md-text-muted); }
+    .report-badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 650; flex-shrink: 0;
+      background: var(--md-secondary-container); color: var(--md-on-secondary-container);
+    }
+    .report-badge.ok { background: var(--md-ok-bg); color: var(--md-ok-fg); }
+    .report-badge.err { background: var(--md-err-bg); color: var(--md-err-fg); }
+    .report-badge.warn { background: var(--md-warn-bg); color: var(--md-warn-fg); }
+    .report-details { display: none; flex-direction: column; gap: 12px; padding-top: 8px; border-top: 1px solid var(--md-outline); }
+    .report-card.open .report-details { display: flex; }
+    .report-summary { font-size: 13px; color: var(--md-text); line-height: 1.45; }
+    .report-log {
+      padding: 12px; border-radius: 16px; background: var(--md-bg);
+      font-family: "Roboto Mono", ui-monospace, monospace; font-size: 11.5px; line-height: 1.55;
+      color: var(--md-text-muted); white-space: pre-wrap; overflow-wrap: anywhere;
+      max-height: 280px; overflow-y: auto; user-select: text;
+    }
+    .report-copy-btn {
+      height: 42px; border-radius: 999px; border: none;
+      background: var(--md-primary-container); color: var(--md-on-primary-container);
+      font-size: 13.5px; font-weight: 650; font-family: inherit;
+    }
+
+    /* Material 3 Bottom Navigation Bar */
+    .bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; height: 74px;
+      background: var(--md-surface); border-top: 1px solid var(--md-outline);
+      display: flex; justify-content: space-around; align-items: center;
+      padding: 6px 12px 10px; z-index: 100;
+    }
+    .nav-item {
+      flex: 1; max-width: 180px; border: none; background: transparent; color: var(--md-text-muted);
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      font-family: inherit; font-size: 12px; font-weight: 600;
+    }
+    .nav-pill {
+      width: 64px; height: 32px; border-radius: 16px;
+      display: grid; place-items: center; transition: background 0.18s ease;
+      position: relative;
+    }
+    .nav-item.active { color: var(--md-text); }
+    .nav-item.active .nav-pill { background: var(--md-secondary-container); color: var(--md-primary); }
+    .nav-item svg { width: 20px; height: 20px; }
+    .nav-badge {
+      position: absolute; top: 2px; right: 8px; min-width: 16px; height: 16px;
+      padding: 0 4px; border-radius: 999px; background: var(--md-primary); color: var(--md-on-primary);
+      font-size: 10px; font-weight: 700; display: none; place-items: center;
+    }
+    .nav-badge.show { display: grid; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header class="top-header">
-      <div class="brand">
-        <div class="brand-orb"></div>
-        <div>
-          <h1>AURA</h1>
-          <span class="chip-ver">v2.0.0 · Tool Engine</span>
+    <!-- TAB 1: STEUERUNG & EINSTELLUNGEN -->
+    <div id="tab-home" class="tab-view active">
+      <header class="top-header">
+        <div class="brand">
+          <div class="brand-orb"></div>
+          <div>
+            <h1>AURA</h1>
+            <span class="chip-ver">v2.0.1 · Tool Engine</span>
+          </div>
         </div>
+      </header>
+
+      <button id="btn-toggle-overlay" class="hero-btn" type="button">AURA aktivieren</button>
+
+      <div class="hint-banner">
+        <b>Tipp:</b> Frontkamera antippen → einfach losreden. Jede Ausführung wird automatisch unter dem Namen deiner Anfrage in der <b>Debug-Konsole</b> protokolliert.
       </div>
-    </header>
 
-    <button id="btn-toggle-overlay" class="hero-btn" type="button">AURA aktivieren</button>
-
-    <div class="hint-banner">
-      <b>Tipp:</b> Frontkamera antippen → einfach losreden. Wissensfragen beantwortet AURA direkt; App- & Android-Aufgaben (inkl. Long-Press & Widgets) erledigt er selbstständig.
-    </div>
-
-    <section class="m3-card">
-      <span class="card-title">Berechtigungen</span>
-      <div class="perm-row">
-        <div class="perm-info">
-          <span class="perm-title">Über Apps einblenden</span>
-          <span class="perm-sub">Kamera-Trigger & Vollbild-Morph</span>
+      <section class="m3-card">
+        <span class="card-title">Berechtigungen</span>
+        <div class="perm-row">
+          <div class="perm-info">
+            <span class="perm-title">Über Apps einblenden</span>
+            <span class="perm-sub">Kamera-Trigger & Vollbild-Morph</span>
+          </div>
+          <button id="perm-overlay" class="tonal-pill" type="button">Aktivieren</button>
         </div>
-        <button id="perm-overlay" class="tonal-pill" type="button">Aktivieren</button>
-      </div>
-      <div class="perm-row">
-        <div class="perm-info">
-          <span class="perm-title">Screen Agent (Bedienungshilfe)</span>
-          <span class="perm-sub">UI-Struktur, Vision & Gesten</span>
+        <div class="perm-row">
+          <div class="perm-info">
+            <span class="perm-title">Screen Agent (Bedienungshilfe)</span>
+            <span class="perm-sub">UI-Struktur, Vision & Gesten</span>
+          </div>
+          <button id="perm-a11y" class="tonal-pill" type="button">Aktivieren</button>
         </div>
-        <button id="perm-a11y" class="tonal-pill" type="button">Aktivieren</button>
-      </div>
-      <div class="perm-row">
-        <div class="perm-info">
-          <span class="perm-title">Kontakte (lokal)</span>
-          <span class="perm-sub">Fuzzy-Suche für WhatsApp & Mail</span>
+        <div class="perm-row">
+          <div class="perm-info">
+            <span class="perm-title">Kontakte (lokal)</span>
+            <span class="perm-sub">Fuzzy-Suche für WhatsApp & Mail</span>
+          </div>
+          <button id="perm-contacts" class="tonal-pill" type="button">Erlauben</button>
         </div>
-        <button id="perm-contacts" class="tonal-pill" type="button">Erlauben</button>
-      </div>
-    </section>
+      </section>
 
-    <section class="m3-card">
-      <span class="card-title">App-Inventar & Agent-Wissen</span>
-      <div class="perm-row">
-        <div class="perm-info">
-          <span class="perm-title" id="apps-count-title">Installierte Apps</span>
-          <span class="perm-sub" id="device-summary-sub">Geräte-Profil wird geladen…</span>
+      <section class="m3-card">
+        <span class="card-title">App-Inventar & Agent-Wissen</span>
+        <div class="perm-row">
+          <div class="perm-info">
+            <span class="perm-title" id="apps-count-title">Installierte Apps</span>
+            <span class="perm-sub" id="device-summary-sub">Geräte-Profil wird geladen…</span>
+          </div>
+          <button id="btn-rescan-apps" class="tonal-pill" type="button">Neu scannen</button>
         </div>
-        <button id="btn-rescan-apps" class="tonal-pill" type="button">Neu scannen</button>
-      </div>
-      <label class="field">
-        <span class="label">Mein Profil & Standard-Infos (für AURA)</span>
-        <textarea id="cfg-knowledge" placeholder="Standard-Apps, Accounts, Vorlieben..."></textarea>
-      </label>
-    </section>
-
-    <section class="m3-card">
-      <span class="card-title">Gemini Engine</span>
-      <label class="field">
-        <span class="label">Gemini API-Key</span>
-        <input id="cfg-apikey" type="password" placeholder="AIzaSy..." autocomplete="off">
-      </label>
-      <div class="row-2">
         <label class="field">
-          <span class="label">Standard-Modell</span>
-          <select id="cfg-model">
-            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
-            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-            <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-          </select>
+          <span class="label">Mein Profil & Standard-Infos (für AURA)</span>
+          <textarea id="cfg-knowledge" placeholder="Standard-Apps, Accounts, Vorlieben..."></textarea>
         </label>
-        <label class="field small">
-          <span class="label">Max. Runden</span>
-          <input id="cfg-maxrounds" type="number" min="3" max="25" value="12">
+      </section>
+
+      <section class="m3-card">
+        <span class="card-title">Gemini Engine</span>
+        <label class="field">
+          <span class="label">Gemini API-Key</span>
+          <input id="cfg-apikey" type="password" placeholder="AIzaSy..." autocomplete="off">
         </label>
+        <div class="row-2">
+          <label class="field">
+            <span class="label">Standard-Modell</span>
+            <select id="cfg-model">
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+              <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+            </select>
+          </label>
+          <label class="field small">
+            <span class="label">Max. Runden</span>
+            <input id="cfg-maxrounds" type="number" min="3" max="25" value="12">
+          </label>
+        </div>
+      </section>
+
+      <section class="m3-card">
+        <span class="card-title">Steuerung & Sparsamkeit</span>
+        <label class="switch-row">
+          <div class="switch-label">
+            <span class="switch-title">Dual-Pool Auto-Routing</span>
+            <span class="switch-sub">Rotiert 3.5-Lite + 3.1-Lite + Gemma Fallback</span>
+          </div>
+          <input id="cfg-autoroute" type="checkbox" checked>
+          <span class="m3-switch"></span>
+        </label>
+        <label class="switch-row">
+          <div class="switch-label">
+            <span class="switch-title">Smarte Vision-Screenshots</span>
+            <span class="switch-sub">Nur bei Bedarf (spart massiv API-Kontingent)</span>
+          </div>
+          <input id="cfg-vision" type="checkbox" checked>
+          <span class="m3-switch"></span>
+        </label>
+        <label class="switch-row">
+          <div class="switch-label">
+            <span class="switch-title">Sprachausgabe (TTS)</span>
+            <span class="switch-sub">Liest Endergebnisse kurz vor</span>
+          </div>
+          <input id="cfg-tts" type="checkbox">
+          <span class="m3-switch"></span>
+        </label>
+        <label class="switch-row">
+          <div class="switch-label">
+            <span class="switch-title">Safety-Guard</span>
+            <span class="switch-sub">Bestätigung vor Kaufen, Löschen, Anrufen</span>
+          </div>
+          <input id="cfg-safety" type="checkbox" checked>
+          <span class="m3-switch"></span>
+        </label>
+      </section>
+
+      <section class="m3-card">
+        <span class="card-title">Tageskontingent & Memory</span>
+        <div class="quota-chips">
+          <span class="q-chip">3.5-Lite: <b id="q-35">0/500</b></span>
+          <span class="q-chip">3.1-Lite: <b id="q-31">0/500</b></span>
+          <span class="q-chip">H4: <b id="q-h4">0/20</b></span>
+          <span class="q-chip">Memory: <b id="q-mem">0</b></span>
+        </div>
+        <button id="btn-clear-mem" class="btn secondary" type="button" style="height:40px;font-size:13px;">Session-Memory leeren</button>
+      </section>
+
+      <div class="actions">
+        <button id="btn-test" class="btn secondary" type="button">Testen</button>
+        <button id="btn-save" class="btn primary" type="button">Speichern</button>
       </div>
-    </section>
 
-    <section class="m3-card">
-      <span class="card-title">Steuerung & Sparsamkeit</span>
-      <label class="switch-row">
-        <div class="switch-label">
-          <span class="switch-title">Dual-Pool Auto-Routing</span>
-          <span class="switch-sub">Rotiert 3.5-Lite + 3.1-Lite + Gemma Fallback</span>
-        </div>
-        <input id="cfg-autoroute" type="checkbox" checked>
-        <span class="m3-switch"></span>
-      </label>
-      <label class="switch-row">
-        <div class="switch-label">
-          <span class="switch-title">Smarte Vision-Screenshots</span>
-          <span class="switch-sub">Nur bei Bedarf (spart massiv API-Kontingent)</span>
-        </div>
-        <input id="cfg-vision" type="checkbox" checked>
-        <span class="m3-switch"></span>
-      </label>
-      <label class="switch-row">
-        <div class="switch-label">
-          <span class="switch-title">Sprachausgabe (TTS)</span>
-          <span class="switch-sub">Liest Endergebnisse kurz vor</span>
-        </div>
-        <input id="cfg-tts" type="checkbox">
-        <span class="m3-switch"></span>
-      </label>
-      <label class="switch-row">
-        <div class="switch-label">
-          <span class="switch-title">Safety-Guard</span>
-          <span class="switch-sub">Bestätigung vor Kaufen, Löschen, Anrufen</span>
-        </div>
-        <input id="cfg-safety" type="checkbox" checked>
-        <span class="m3-switch"></span>
-      </label>
-    </section>
-
-    <section class="m3-card">
-      <span class="card-title">Tageskontingent & Memory</span>
-      <div class="quota-chips">
-        <span class="q-chip">3.5-Lite: <b id="q-35">0/500</b></span>
-        <span class="q-chip">3.1-Lite: <b id="q-31">0/500</b></span>
-        <span class="q-chip">H4: <b id="q-h4">0/20</b></span>
-        <span class="q-chip">Memory: <b id="q-mem">0</b></span>
-      </div>
-      <button id="btn-clear-mem" class="btn secondary" type="button" style="height:40px;font-size:13px;">Session-Memory leeren</button>
-    </section>
-
-    <div class="actions">
-      <button id="btn-test" class="btn secondary" type="button">Testen</button>
-      <button id="btn-save" class="btn primary" type="button">Speichern</button>
+      <div id="status-msg" class="status-msg"></div>
     </div>
 
-    <div id="status-msg" class="status-msg"></div>
+    <!-- TAB 2: DEBUG-KONSOLE -->
+    <div id="tab-debug" class="tab-view">
+      <div class="debug-toolbar">
+        <h2>Debug-Konsole</h2>
+        <div class="debug-toolbar-btns">
+          <button id="btn-debug-refresh" class="tonal-pill" type="button">Aktualisieren</button>
+          <button id="btn-debug-clear" class="tonal-pill" type="button">Leeren</button>
+        </div>
+      </div>
+      <div class="hint-banner">
+        Jede AURA-Anfrage wird hier automatisch unter ihrem Namen gespeichert. Tippe einen Bericht an, um das komplette Schritt-für-Schritt-Protokoll zu sehen oder zu kopieren.
+      </div>
+      <div id="debug-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </div>
   </div>
+
+  <nav class="bottom-nav" aria-label="Navigation">
+    <button id="nav-home" class="nav-item active" type="button">
+      <span class="nav-pill">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </span>
+      <span>Steuerung</span>
+    </button>
+    <button id="nav-debug" class="nav-item" type="button">
+      <span class="nav-pill">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="4 17 10 11 4 5"></polyline>
+          <line x1="12" y1="19" x2="20" y2="19"></line>
+        </svg>
+        <span id="debug-count-badge" class="nav-badge">0</span>
+      </span>
+      <span>Debug-Konsole</span>
+    </button>
+  </nav>
 
   <script>
     const $ = (s) => document.querySelector(s);
@@ -264,6 +374,73 @@
         if (c.primaryContainer) r.setProperty("--md-primary-container", c.primaryContainer);
         if (c.onPrimaryContainer) r.setProperty("--md-on-primary-container", c.onPrimaryContainer);
       } catch (_) {}
+    }
+
+    function switchTab(tab) {
+      $("#tab-home").classList.toggle("active", tab === "home");
+      $("#tab-debug").classList.toggle("active", tab === "debug");
+      $("#nav-home").classList.toggle("active", tab === "home");
+      $("#nav-debug").classList.toggle("active", tab === "debug");
+      if (tab === "debug") renderDebugReports();
+    }
+
+    function escapeHtml(str) {
+      return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function badgeClassFor(status) {
+      const s = String(status || "").toLowerCase();
+      if (s.includes("erledigt")) return "ok";
+      if (s.includes("fehler")) return "err";
+      if (s.includes("pausiert") || s.includes("gestoppt") || s.includes("rückfrage")) return "warn";
+      return "";
+    }
+
+    function renderDebugReports() {
+      const listEl = $("#debug-list");
+      const badgeEl = $("#debug-count-badge");
+      if (!window.SettingsBridge || !window.SettingsBridge.getDebugReportsJson) return;
+      let reports = [];
+      try { reports = JSON.parse(window.SettingsBridge.getDebugReportsJson()); } catch (_) {}
+
+      badgeEl.textContent = String(reports.length);
+      badgeEl.classList.toggle("show", reports.length > 0);
+
+      if (!reports.length) {
+        listEl.innerHTML = `<div class="debug-empty">Noch keine Debug-Berichte gespeichert.<br>Starte einfach eine Anfrage über AURA, dann erscheint der Bericht hier.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = reports.map((r, idx) => {
+        const entriesText = (r.entries || []).join("\n");
+        const sumHtml = r.summary ? `<div class="report-summary"><b>Ergebnis:</b> ${escapeHtml(r.summary)}</div>` : "";
+        return `
+          <div class="report-card ${idx === 0 ? "open" : ""}" data-id="${escapeHtml(r.id)}">
+            <div class="report-head">
+              <div class="report-meta">
+                <div class="report-title">${escapeHtml(r.title)}</div>
+                <div class="report-time">${escapeHtml(r.startedAt)} · ${(r.entries || []).length} Einträge</div>
+              </div>
+              <span class="report-badge ${badgeClassFor(r.status)}">${escapeHtml(r.status)}</span>
+            </div>
+            <div class="report-details">
+              ${sumHtml}
+              <div class="report-log">${escapeHtml(entriesText)}</div>
+              <button class="report-copy-btn" type="button" data-copy-id="${escapeHtml(r.id)}">Bericht kopieren</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll(".report-head").forEach((head) => {
+        head.addEventListener("click", () => head.parentElement.classList.toggle("open"));
+      });
+      listEl.querySelectorAll(".report-copy-btn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          window.SettingsBridge?.copyDebugReport(btn.getAttribute("data-copy-id"));
+        });
+      });
     }
 
     function readConfig() {
@@ -315,7 +492,17 @@
       $("#q-31").textContent = `${st.flash31Count || 0}/500`;
       $("#q-h4").textContent = `${st.hydrogenCount || 0}/20`;
       $("#q-mem").textContent = `${st.memoryCount || 0}`;
+
+      renderDebugReports();
     }
+
+    $("#nav-home").addEventListener("click", () => switchTab("home"));
+    $("#nav-debug").addEventListener("click", () => switchTab("debug"));
+    $("#btn-debug-refresh").addEventListener("click", renderDebugReports);
+    $("#btn-debug-clear").addEventListener("click", () => {
+      window.SettingsBridge?.clearDebugReports();
+      renderDebugReports();
+    });
 
     $("#perm-overlay").addEventListener("click", () => window.SettingsBridge?.requestOverlayPermission());
     $("#perm-a11y").addEventListener("click", () => window.SettingsBridge?.requestAccessibilityPermission());
