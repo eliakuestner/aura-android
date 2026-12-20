@@ -249,8 +249,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0)
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 
         thoughtParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -262,9 +261,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = (54 * dp).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                blurBehindRadius = (24 * dp).toInt()
-            }
+
         }
         windowManager.addView(thoughtContainer, thoughtParams)
     }
@@ -514,7 +511,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v2.0.3 bereit")
+            .setContentTitle("AURA v2.0.4 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

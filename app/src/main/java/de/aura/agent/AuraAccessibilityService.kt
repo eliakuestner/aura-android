@@ -30,6 +30,8 @@ data class UiElement(
     val label: String,
     val clickable: Boolean,
     val editable: Boolean,
+    val checkable: Boolean,
+    val checked: Boolean,
     val blocked: Boolean,
     val rect: Rect,
     val centerXNorm: Double,
@@ -145,9 +147,23 @@ class AuraAccessibilityService : AccessibilityService() {
             )
         }
 
-        val pkg = roots.firstOrNull { it.packageName?.toString() != "com.android.systemui" }?.packageName?.toString()
-            ?: roots.first().packageName?.toString()
-            ?: "unknown"
+        val launcherPkgs = setOf("com.sec.android.app.launcher", "com.google.android.apps.nexuslauncher", "com.android.launcher3")
+        val activePkg = activeRoot?.packageName?.toString().orEmpty()
+        val hasRealAppWindow = roots.any {
+            val p = it.packageName?.toString().orEmpty()
+            p.isNotBlank() && p != "com.android.systemui" && p !in launcherPkgs
+        }
+        val filteredRoots = if (hasRealAppWindow) {
+            roots.filter { it.packageName?.toString().orEmpty() !in launcherPkgs }
+        } else roots
+
+        val pkg = when {
+            activePkg.isNotBlank() && activePkg != "de.aura.agent" && activePkg != "com.android.systemui" &&
+                (!hasRealAppWindow || activePkg !in launcherPkgs) -> activePkg
+            else -> filteredRoots.firstOrNull { it.packageName?.toString() != "com.android.systemui" }?.packageName?.toString()
+                ?: filteredRoots.firstOrNull()?.packageName?.toString()
+                ?: "unknown"
+        }
 
         val elements = mutableListOf<UiElement>()
         val textParts = mutableListOf<String>()
@@ -189,7 +205,7 @@ class AuraAccessibilityService : AccessibilityService() {
                     elements.add(
                         UiElement(
                             id = id, className = shortClass, label = finalLabel,
-                            clickable = node.isClickable, editable = node.isEditable, blocked = isBlocked,
+                            clickable = node.isClickable, editable = node.isEditable, checkable = node.isCheckable, checked = node.isChecked, blocked = isBlocked,
                             rect = rect,
                             centerXNorm = rect.exactCenterX().toDouble() / screenW.toDouble(),
                             centerYNorm = rect.exactCenterY().toDouble() / screenH.toDouble()
@@ -200,7 +216,7 @@ class AuraAccessibilityService : AccessibilityService() {
             for (i in 0 until node.childCount) traverse(node.getChild(i), depth + 1)
         }
 
-        for (r in roots) traverse(r, 0)
+        for (r in filteredRoots) traverse(r, 0)
         return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64, kbOpen)
     }
 
@@ -343,14 +359,22 @@ class AuraAccessibilityService : AccessibilityService() {
             delay(100)
         }
 
-        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        var typedOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var typedOk = false
         var methodUsed = "SET_TEXT"
-
-        if (!typedOk && focusedNode != null && focusedNode !== target) {
-            typedOk = focusedNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            if (typedOk) methodUsed = "FOCUS_SET_TEXT"
+        if (text.trim() == "{{CLIPBOARD}}") {
+            val pasteNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: target
+            typedOk = pasteNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            methodUsed = if (typedOk) "DIRECT_PASTE" else "DIRECT_PASTE_FAIL"
+        } else {
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            typedOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (!typedOk && focusedNode != null && focusedNode !== target) {
+                typedOk = focusedNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                if (typedOk) methodUsed = "FOCUS_SET_TEXT"
+            }
         }
+
+
 
         if (!typedOk) {
             try {

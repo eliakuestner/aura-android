@@ -40,7 +40,11 @@ class AuraAgentEngine(
     )
 
     private val completionButtonRe = Regex(
-        "\\b(senden|send|posten|post|veröffentlichen|speichern|save|fertig|erstellen|create|abspielen|play|zufallswiedergabe|shuffle|bestätigen|confirm)\\b",
+        "\\b(senden|send|posten|post|veröffentlichen|speichern|save|fertig|erstellen|create|bestätigen|confirm)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val mediaButtonRe = Regex(
+        "\\b(abspielen|play|zufallswiedergabe|shuffle)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -103,7 +107,8 @@ class AuraAgentEngine(
         var justCopiedToClipboard = false
         var forceVisionNext = false
         var escalateNext = false
-        var lastActionSig = ""
+        val recentSigs = mutableListOf<String>()
+        var calendarFormOpened = false
         var stuckStreak = 0
         var lastFailureReason = ""
         var prevSnapshot: ScreenSnapshot? = null
@@ -210,16 +215,19 @@ class AuraAgentEngine(
 
                 if (actions.isNotEmpty()) {
                     val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}:${it.query}:${it.contact}:${it.x}:${it.y}" }
-                    if (sig == lastActionSig) {
+                    val isDirectRepeat = recentSigs.lastOrNull() == sig
+                    val isPingPong = recentSigs.size >= 2 && recentSigs[recentSigs.size - 2] == sig
+                    val repeatCountInWindow = recentSigs.takeLast(6).count { it == sig }
+                    if (isDirectRepeat || isPingPong || repeatCountInWindow >= 2) {
                         stuckStreak++
-                        lastFailureReason = "Aktion wiederholt sich ohne Fortschritt"
-                        AuraDebugLogger.log(context, "LOOP", "Wiederholte Aktion ($stuckStreak/3): $sig")
-                        history.add("LOOP_HINWEIS: Dieselbe Aktion wurde wiederholt (Versuch $stuckStreak/3). Wähle eine andere Strategie.")
+                        lastFailureReason = if (isPingPong) "Ping-Pong-Schleife erkannt" else "Aktion wiederholt sich ohne Fortschritt"
+                        AuraDebugLogger.log(context, "LOOP", "${if (isPingPong) "Ping-Pong" else "Wiederholung"} ($stuckStreak/3): $sig")
+                        history.add("LOOP_HINWEIS: Diese Aktion/Schleife wiederholt sich (Versuch $stuckStreak/3). Nutze NICHT nochmal dieselbe Aktion, sondern eine andere Strategie oder antworte direkt!")
                         escalateNext = true
                         forceVisionNext = true
-                    } else {
-                        lastActionSig = sig
                     }
+                    recentSigs.add(sig)
+                    if (recentSigs.size > 10) recentSigs.removeAt(0)
 
                     var anyProgress = false
                     var anyToolNeedsFollowUp = false
@@ -231,18 +239,19 @@ class AuraAgentEngine(
                             "send_whatsapp" -> {
                                 if (justCopiedToClipboard) delay(350)
                                 val r = AndroidTools.sendWhatsApp(context, act.contact, act.text, autoAppendClipboard = justCopiedToClipboard)
-                                justCopiedToClipboard = false
+                                if (r.success) justCopiedToClipboard = false
                                 r
                             }
-                            "create_calendar_event" -> AndroidTools.createCalendarEvent(
+                            "create_calendar_event" -> { calendarFormOpened = true; AndroidTools.createCalendarEvent(
                                 context, act.title.ifBlank { act.text }, act.date, act.time, act.durationMin, act.location, act.allDay
-                            )
+                            ) }
                             "play_music" -> AndroidTools.playMusic(context, act.query.ifBlank { act.text })
                             "open_youtube" -> AndroidTools.openYouTube(context, act.query.ifBlank { act.text })
                             "compose_email" -> AndroidTools.composeEmail(context, act.to.ifBlank { act.contact }, act.subject, act.body.ifBlank { act.text })
                             "set_alarm" -> AndroidTools.setAlarm(context, act.hour, act.minute, act.text.ifBlank { act.title })
                             "set_timer" -> AndroidTools.setTimer(context, act.seconds, act.text.ifBlank { act.title })
                             "open_wifi_settings" -> AndroidTools.openWifiSettings(context)
+                            "open_bluetooth_settings" -> AndroidTools.openBluetoothSettings(context)
                             "navigate_maps" -> AndroidTools.navigateMaps(context, act.destination.ifBlank { act.query }.ifBlank { act.text })
                             "search_web" -> AndroidTools.searchWeb(context, act.query.ifBlank { act.text })
                             else -> null
@@ -318,7 +327,7 @@ class AuraAgentEngine(
                                     }
                                 } else if (act.x != null && act.y != null) {
                                     val ok = a11y.tapAtNormalized(act.x, act.y)
-                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false; forceVisionNext = true }
                                     AuraDebugLogger.log(context, "TAP_FALLBACK", "id=null -> tap_at (${act.x}, ${act.y}) -> $ok")
                                     history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
                                 } else {
@@ -344,7 +353,7 @@ class AuraAgentEngine(
                                     history.add("BLOCKIERT: Unten rechts ist aktuell das Sprachnachrichten-Mikrofon (Nachricht bereits gesendet oder Textfeld leer).")
                                 } else {
                                     val ok = a11y.tapAtNormalized(tx, ty)
-                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false; forceVisionNext = true }
                                     else lastFailureReason = "Koordinaten-Klick fehlgeschlagen"
                                     AuraDebugLogger.log(context, "TAP_AT", "($tx, $ty) -> $ok")
                                     history.add("tap_at ($tx, $ty) -> ${if (ok) "ok" else "fail"}")
@@ -355,7 +364,7 @@ class AuraAgentEngine(
                                 if (resolvedId != null) {
                                     val label = a11y.getElementLabel(resolvedId)
                                     val ok = a11y.longPressElement(resolvedId)
-                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false; forceVisionNext = true }
                                     AuraDebugLogger.log(context, "LONG", "[#$resolvedId \"$label\"] -> $ok")
                                     history.add("long_press [#$resolvedId \"$label\"] -> ${if (ok) "ok" else "fail"}")
                                     delay(500)
@@ -435,8 +444,14 @@ class AuraAgentEngine(
                     val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty())
                     if (!isDirectAnswer && completionGuardRejects < 1) {
                         val freshSnap = a11y.captureScreenSnapshot(null, round)
+                        val isMediaApp = freshSnap.packageName.contains("music", true) ||
+                            freshSnap.packageName.contains("youtube", true) ||
+                            freshSnap.packageName.contains("spotify", true)
                         val openCompletionBtns = freshSnap.elements.filter {
-                            !it.blocked && completionButtonRe.containsMatchIn(it.label)
+                            !it.blocked && it.label.length <= 28 && (
+                                completionButtonRe.containsMatchIn(it.label) ||
+                                    (isMediaApp && mediaButtonRe.containsMatchIn(it.label))
+                            )
                         }
                         if (lastActionWasUnsentType || openCompletionBtns.isNotEmpty()) {
                             completionGuardRejects++

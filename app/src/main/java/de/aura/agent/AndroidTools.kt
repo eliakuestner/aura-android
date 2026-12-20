@@ -296,6 +296,16 @@ object AndroidTools {
         )
     }
 
+    fun openBluetoothSettings(ctx: Context): ToolExecutionResult {
+        val ok = startIntent(ctx, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        return ToolExecutionResult(
+            success = ok,
+            log = "open_bluetooth_settings -> Bluetooth-Einstellungen geöffnet. Prüfe den Schalter-Status [AN]/[AUS] und tippe ihn an.",
+            delayAfterMs = 1200L,
+            needsFollowUpClick = true
+        )
+    }
+
     fun navigateMaps(ctx: Context, destination: String): ToolExecutionResult {
         val enc = URLEncoder.encode(destination, "UTF-8")
         val ok = startIntent(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$enc")))

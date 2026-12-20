@@ -43,6 +43,31 @@ object ContactResolver {
         return digits.replace(Regex("[^0-9]"), "")
     }
 
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            System.arraycopy(curr, 0, prev, 0, b.length + 1)
+        }
+        return prev[b.length]
+    }
+
+    private fun fuzzyTokenMatch(query: String, tokens: List<String>): Boolean {
+        if (query.length < 3) return false
+        val maxDist = if (query.length <= 5) 1 else 2
+        return tokens.any { t ->
+            t.length >= 3 && kotlin.math.abs(t.length - query.length) <= maxDist && levenshtein(query, t) <= maxDist
+        }
+    }
+
     fun hasContactsPermission(ctx: Context): Boolean {
         return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
     }
@@ -84,7 +109,8 @@ object ContactResolver {
                         nameNorm.startsWith(qNorm) -> 84
                         nameTokens.any { it.startsWith(qNorm) } -> 78
                         nameNorm.contains(qNorm) -> 68
-                        qTokens.any { qt -> qt.length >= 3 && nameNorm.contains(qt) } -> 52
+                        fuzzyTokenMatch(qNorm, nameTokens) -> 64
+                        qTokens.any { qt -> qt.length >= 3 && (nameNorm.contains(qt) || fuzzyTokenMatch(qt, nameTokens)) } -> 52
                         else -> 0
                     }
 

@@ -86,6 +86,7 @@ Dein Handy löst Apps (inkl. Vanced/ReVanced/RVX) und Kontakte (inkl. Emojis/Spi
 - Navigation: {"action":"navigate_maps","destination":"Künzelsau"}
 - Websuche: {"action":"search_web","query":"Wetter morgen Waldenburg"}
 - WLAN/Internet-Panel öffnen: {"action":"open_wifi_settings"} (IMMER nutzen statt Wischen bei WLAN/Internet!)
+- Bluetooth-Einstellungen öffnen: {"action":"open_bluetooth_settings"} (IMMER nutzen bei Bluetooth!)
 - Schnelleinstellungen öffnen: {"action":"open_quick_settings"} (für Bluetooth, Nicht stören, Taschenlampe, Flugmodus)
 - Zwischenablage in WhatsApp: Nutze "{{CLIPBOARD}}" im "text" von send_whatsapp, um einen gerade kopierten Link einzufügen!
 
@@ -187,7 +188,8 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
 
         val elemText = snapshot.elements.joinToString("\n") { e ->
             val flagStr = if (e.blocked) " {BLOCKED}" else ""
-            "[${e.id}] <${e.className}${if (e.editable) " INPUT" else ""}${if (e.clickable) " CLICK" else ""}>$flagStr \"${e.label}\" (x=${"%.2f".format(e.centerXNorm)}, y=${"%.2f".format(e.centerYNorm)})"
+            val stateStr = if (e.checkable) (if (e.checked) " [AN]" else " [AUS]") else ""
+            "[${e.id}] <${e.className}${if (e.editable) " INPUT" else ""}${if (e.clickable) " CLICK" else ""}>$stateStr$flagStr \"${e.label}\" (x=${"%.2f".format(e.centerXNorm)}, y=${"%.2f".format(e.centerYNorm)})"
         }
 
         val userPrompt = """
