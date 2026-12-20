@@ -11,10 +11,13 @@ object AuraDebugLogger {
     private const val PREFS = "aura_debug_prefs"
     private const val KEY_REPORTS = "aura_debug_reports_v1"
     private const val MAX_REPORTS = 25
-    private const val MAX_ENTRIES_PER_REPORT = 120
+    private const val MAX_ENTRIES_PER_REPORT = 200
 
     @Volatile
     private var activeRunId: String? = null
+
+    @Volatile
+    private var lastRunId: String? = null
 
     private fun nowTime(): String = SimpleDateFormat("HH:mm:ss", Locale.GERMAN).format(Date())
     private fun nowDateTime(): String = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMAN).format(Date())
@@ -37,9 +40,26 @@ object AuraDebugLogger {
     }
 
     @Synchronized
-    fun startRun(ctx: Context, goal: String): String {
+    fun startRun(ctx: Context, goal: String, isFollowUp: Boolean = false): String {
+        if (isFollowUp && !lastRunId.isNullOrBlank()) {
+            val arr = loadArray(ctx)
+            for (i in arr.length() - 1 downTo 0) {
+                val obj = arr.getJSONObject(i)
+                if (obj.optString("id") == lastRunId) {
+                    activeRunId = lastRunId
+                    obj.put("status", "Läuft…")
+                    val entries = obj.optJSONArray("entries") ?: JSONArray()
+                    entries.put("─── [${nowTime()}] [FOLGEANFRAGE] ${goal.trim()} ───")
+                    obj.put("entries", entries)
+                    saveArray(ctx, arr)
+                    return lastRunId!!
+                }
+            }
+        }
+
         val id = "run_${System.currentTimeMillis()}"
         activeRunId = id
+        lastRunId = id
         val arr = loadArray(ctx)
         val report = JSONObject().apply {
             put("id", id)
@@ -128,6 +148,7 @@ object AuraDebugLogger {
     @Synchronized
     fun clearReports(ctx: Context) {
         activeRunId = null
+        lastRunId = null
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_REPORTS, "[]")

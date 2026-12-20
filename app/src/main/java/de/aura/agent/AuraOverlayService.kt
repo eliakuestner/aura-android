@@ -26,6 +26,7 @@ import android.speech.tts.TextToSpeech
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -321,14 +322,17 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                     hudParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) hudParams.fitInsetsTypes = 0
                 }
                 "result" -> {
-                    // Compact bottom window: screen above stays 100% scrollable & clickable!
+                    // Compact bottom window that respects IME insets so keyboard pushes it cleanly upward!
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                     hudParams.height = (410 * dp).toInt()
-                    hudParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    hudParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        hudParams.fitInsetsTypes = WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()
+                    }
                 }
                 "confirm" -> {
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -489,7 +493,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v2.0.1 bereit")
+            .setContentTitle("AURA v2.0.2 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

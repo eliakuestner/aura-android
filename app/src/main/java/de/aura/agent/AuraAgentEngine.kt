@@ -59,7 +59,7 @@ class AuraAgentEngine(
             return
         }
         val prev = if (followUp) lastRunContext else null
-        currentJob = scope.launch { runLoop(goal, cfg, prev) }
+        currentJob = scope.launch { runLoop(goal, cfg, prev, followUp) }
     }
 
     fun stop(silent: Boolean = false) {
@@ -81,8 +81,8 @@ class AuraAgentEngine(
         return snapshot.elements.any { it.editable && it.centerYNorm > 0.60 }
     }
 
-    private suspend fun runLoop(rawGoal: String, cfg: AuraConfig, prevCtx: PreviousRunContext?) {
-        AuraDebugLogger.startRun(context, rawGoal)
+    private suspend fun runLoop(rawGoal: String, cfg: AuraConfig, prevCtx: PreviousRunContext?, isFollowUp: Boolean) {
+        AuraDebugLogger.startRun(context, rawGoal, isFollowUp = isFollowUp)
 
         val effectiveGoal = if (prevCtx != null) {
             "FOLGEAUFTRAG aufbauend auf vorherigem Auftrag (\"${prevCtx.goal}\" -> Ergebnis: \"${prevCtx.summary}\"): $rawGoal"
@@ -196,8 +196,189 @@ class AuraAgentEngine(
                 )
                 uiCallback.onHudUpdate(true, round, lastThought, "acting", preferTop)
 
+                if (response.fail) {
+                    val msg = response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }
+                    finishedCleanly = true
+                    AuraDebugLogger.finishRun(context, "Fehler", msg)
+                    uiCallback.onHudUpdate(false, round, "", "idle", false)
+                    uiCallback.onToast(msg, "error")
+                    return
+                }
+
+                val actions = response.actions.take(5)
+
+                // CRITICAL FIX: Always execute returned actions FIRST even if Gemini simultaneously set done=true!
+                if (actions.isNotEmpty()) {
+                    val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}:${it.query}:${it.contact}:${it.x}:${it.y}" }
+                    if (sig == lastActionSig) {
+                        stuckStreak++
+                        lastFailureReason = "Aktion wiederholt sich ohne Fortschritt"
+                        AuraDebugLogger.log(context, "LOOP", "Wiederholte Aktion ($stuckStreak/3): $sig")
+                        history.add("LOOP_HINWEIS: Dieselbe Aktion wurde wiederholt (Versuch $stuckStreak/3). Wähle eine andere Strategie.")
+                        escalateNext = true
+                        forceVisionNext = true
+                    } else {
+                        lastActionSig = sig
+                    }
+
+                    var anyProgress = false
+                    for (act in actions) {
+                        // --- STAGE 1: NATIVE ANDROID TOOL CATALOG ---
+                        val toolRes: ToolExecutionResult? = when (act.action) {
+                            "open_app" -> AndroidTools.openApp(context, act.text.ifBlank { act.query })
+                            "send_whatsapp" -> AndroidTools.sendWhatsApp(context, act.contact, act.text)
+                            "create_calendar_event" -> AndroidTools.createCalendarEvent(
+                                context, act.title.ifBlank { act.text }, act.date, act.time, act.durationMin, act.location, act.allDay
+                            )
+                            "play_music" -> AndroidTools.playMusic(context, act.query.ifBlank { act.text })
+                            "open_youtube" -> AndroidTools.openYouTube(context, act.query.ifBlank { act.text })
+                            "compose_email" -> AndroidTools.composeEmail(context, act.to.ifBlank { act.contact }, act.subject, act.body.ifBlank { act.text })
+                            "set_alarm" -> AndroidTools.setAlarm(context, act.hour, act.minute, act.text.ifBlank { act.title })
+                            "set_timer" -> AndroidTools.setTimer(context, act.seconds, act.text.ifBlank { act.title })
+                            "navigate_maps" -> AndroidTools.navigateMaps(context, act.destination.ifBlank { act.query }.ifBlank { act.text })
+                            "search_web" -> AndroidTools.searchWeb(context, act.query.ifBlank { act.text })
+                            else -> null
+                        }
+
+                        if (toolRes != null) {
+                            AuraDebugLogger.log(context, "TOOL", toolRes.log)
+                            history.add(toolRes.log)
+                            if (toolRes.askUserDirectly != null) {
+                                lastRunContext = PreviousRunContext(rawGoal, toolRes.askUserDirectly, notes.toList())
+                                finishedCleanly = true
+                                AuraDebugLogger.finishRun(context, "Rückfrage", toolRes.askUserDirectly)
+                                uiCallback.onHudUpdate(false, round, "", "idle", false)
+                                uiCallback.onResult(toolRes.askUserDirectly, cfg.ttsEnabled)
+                                return
+                            }
+                            if (toolRes.success) {
+                                anyProgress = true
+                                lastActionWasUnsentType = false
+                                forceVisionNext = true
+                            } else {
+                                lastFailureReason = "Tool '${act.action}' fehlgeschlagen"
+                            }
+                            delay(toolRes.delayAfterMs)
+                            continue
+                        }
+
+                        // --- STAGE 3: VISUAL ACCESSIBILITY FALLBACK ---
+                        when (act.action) {
+                            "tap" -> {
+                                // Fallback resolution if Gemini omitted id and passed text or x/y instead!
+                                val resolvedId = act.id ?: act.text.takeIf { it.isNotBlank() }?.let { a11y.findElementIdByLabel(it) }
+                                if (resolvedId != null) {
+                                    val label = a11y.getElementLabel(resolvedId)
+                                    if (cfg.safetyGuard && sensitiveRe.containsMatchIn(label)) {
+                                        val def = CompletableDeferred<Boolean>()
+                                        confirmDeferred = def
+                                        uiCallback.onAskConfirm(label)
+                                        if (!def.await()) { stop(silent = false); return }
+                                    }
+                                    val beforeHash = snapshot.screenText.hashCode()
+                                    val ok = a11y.tapElement(resolvedId)
+                                    delay(380)
+                                    val afterSnap = a11y.captureScreenSnapshot(null, round)
+                                    val changed = ok && !(afterSnap.packageName == snapshot.packageName &&
+                                        afterSnap.screenText.hashCode() == beforeHash &&
+                                        afterSnap.elements.size == snapshot.elements.size)
+                                    if (!changed) {
+                                        a11y.markElementBlocked(resolvedId, round + 2)
+                                        lastFailureReason = "Klick auf \"$label\" hatte keine Wirkung"
+                                        AuraDebugLogger.log(context, "TAP", "NO-OP [#$resolvedId \"$label\"] (ok=$ok)")
+                                        history.add("NO-OP: tap [#$resolvedId \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
+                                    } else {
+                                        anyProgress = true
+                                        lastActionWasUnsentType = false
+                                        AuraDebugLogger.log(context, "TAP", "OK [#$resolvedId \"$label\"]")
+                                        history.add("tap [#$resolvedId \"$label\"] -> ok")
+                                    }
+                                } else if (act.x != null && act.y != null) {
+                                    val ok = a11y.tapAtNormalized(act.x, act.y)
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                    AuraDebugLogger.log(context, "TAP_FALLBACK", "id=null -> tap_at (${act.x}, ${act.y}) -> $ok")
+                                    history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
+                                } else {
+                                    lastFailureReason = "Element \"${act.text.ifBlank { "?" }}\" nicht auf dem Bildschirm gefunden"
+                                    AuraDebugLogger.log(context, "TAP", "FEHLER: id=null, text=\"${act.text}\", keine Koordinaten!")
+                                    history.add("FEHLER: tap ohne gültige id/Koordinaten (text=\"${act.text}\"). Nutze eine existierende Element-ID oder tap_at!")
+                                }
+                            }
+                            "tap_at" -> {
+                                val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
+                                if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                else lastFailureReason = "Koordinaten-Klick fehlgeschlagen"
+                                AuraDebugLogger.log(context, "TAP_AT", "(${act.x}, ${act.y}) -> $ok")
+                                history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
+                            }
+                            "long_press" -> {
+                                val resolvedId = act.id ?: act.text.takeIf { it.isNotBlank() }?.let { a11y.findElementIdByLabel(it) }
+                                if (resolvedId != null) {
+                                    val label = a11y.getElementLabel(resolvedId)
+                                    val ok = a11y.longPressElement(resolvedId)
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                    AuraDebugLogger.log(context, "LONG", "[#$resolvedId \"$label\"] -> $ok")
+                                    history.add("long_press [#$resolvedId \"$label\"] -> ${if (ok) "ok" else "fail"}")
+                                    delay(500)
+                                } else {
+                                    AuraDebugLogger.log(context, "LONG", "FEHLER: id=null, text=\"${act.text}\"")
+                                }
+                            }
+                            "long_press_at" -> {
+                                val ok = a11y.longPressAtNormalized(act.x ?: 0.5, act.y ?: 0.35)
+                                if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                AuraDebugLogger.log(context, "LONG_AT", "(${act.x}, ${act.y}) -> $ok")
+                                history.add("long_press_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
+                                delay(500)
+                            }
+                            "type" -> {
+                                val res = a11y.typeIntoElement(act.id, act.text, act.submit)
+                                AuraDebugLogger.log(context, "TYPE", "id=${act.id} text=\"${act.text.take(36)}\" | ${res.detail}")
+                                if (res.typedOk) anyProgress = true
+                                else lastFailureReason = "Texteingabe fehlgeschlagen (${res.detail.take(48)})"
+                                lastActionWasUnsentType = res.typedOk && !res.submittedOk
+                                val subNote = if (res.submittedOk) " + IME_ENTER ok" else if (act.submit) " (IME_ENTER nicht unterstützt -> Such-Button/Lupe tippen!)" else ""
+                                history.add("type [#${act.id}] \"${act.text.take(28)}\" -> ${if (res.typedOk) "ok$subNote" else "FAIL (${res.detail})"}")
+                            }
+                            "scroll" -> {
+                                a11y.scrollScreen(act.direction); anyProgress = true
+                                AuraDebugLogger.log(context, "SCROLL", act.direction)
+                                history.add("scroll ${act.direction}")
+                            }
+                            "swipe" -> {
+                                a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true
+                                AuraDebugLogger.log(context, "SWIPE", "(${act.x},${act.y})->(${act.x2},${act.y2})")
+                                history.add("swipe")
+                            }
+                            "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; AuraDebugLogger.log(context, "SYS", "back"); history.add("back") }
+                            "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; AuraDebugLogger.log(context, "SYS", "home"); history.add("home") }
+                            "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; AuraDebugLogger.log(context, "SYS", "recents"); history.add("recents") }
+                            "wait" -> { delay(1200); AuraDebugLogger.log(context, "WAIT", "1200ms"); history.add("wait") }
+                        }
+                        delay(340)
+                    }
+
+                    if (anyProgress) {
+                        stuckStreak = 0
+                    } else {
+                        stuckStreak++
+                        forceVisionNext = true
+                    }
+
+                    // If Gemini sent actions AND done=true, do one verification pass on the new screen instead of blindly trusting!
+                    if (response.done) {
+                        forceVisionNext = true
+                        completionGuardRejects++
+                        delay(450)
+                        continue
+                    }
+                    delay(240)
+                    continue
+                }
+
+                // Now handle done=true when actions is empty
                 if (response.done) {
-                    val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty() && response.actions.isEmpty())
+                    val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty())
                     if (!isDirectAnswer && completionGuardRejects < 2) {
                         val freshSnap = a11y.captureScreenSnapshot(null, round)
                         val openCompletionBtns = freshSnap.elements.filter {
@@ -235,167 +416,11 @@ class AuraAgentEngine(
                     return
                 }
 
-                if (response.fail) {
-                    val msg = response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }
-                    finishedCleanly = true
-                    AuraDebugLogger.finishRun(context, "Fehler", msg)
-                    uiCallback.onHudUpdate(false, round, "", "idle", false)
-                    uiCallback.onToast(msg, "error")
-                    return
-                }
-
-                val actions = response.actions.take(5)
-                val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}:${it.query}:${it.contact}" }
-                if (actions.isNotEmpty() && sig == lastActionSig) {
-                    stuckStreak++
-                    lastFailureReason = "Aktion wiederholt sich ohne Fortschritt"
-                    AuraDebugLogger.log(context, "LOOP", "Wiederholte Aktion ($stuckStreak/3): $sig")
-                    history.add("LOOP_HINWEIS: Dieselbe Aktion wurde wiederholt (Versuch $stuckStreak/3). Wähle eine andere Strategie.")
-                    escalateNext = true
-                    forceVisionNext = true
-                } else {
-                    lastActionSig = sig
-                }
-
-                if (actions.isEmpty()) {
-                    finishedCleanly = true
-                    AuraDebugLogger.finishRun(context, "Fehler", "Keine ausführbare Aktion erhalten.")
-                    uiCallback.onHudUpdate(false, round, "", "idle", false)
-                    uiCallback.onToast("Keine ausführbare Aktion erhalten.", "error")
-                    return
-                }
-
-                var anyProgress = false
-                for (act in actions) {
-                    // --- STAGE 1: NATIVE ANDROID TOOL CATALOG ---
-                    val toolRes: ToolExecutionResult? = when (act.action) {
-                        "open_app" -> AndroidTools.openApp(context, act.text.ifBlank { act.query })
-                        "send_whatsapp" -> AndroidTools.sendWhatsApp(context, act.contact, act.text)
-                        "create_calendar_event" -> AndroidTools.createCalendarEvent(
-                            context, act.title.ifBlank { act.text }, act.date, act.time, act.durationMin, act.location, act.allDay
-                        )
-                        "play_music" -> AndroidTools.playMusic(context, act.query.ifBlank { act.text })
-                        "open_youtube" -> AndroidTools.openYouTube(context, act.query.ifBlank { act.text })
-                        "compose_email" -> AndroidTools.composeEmail(context, act.to.ifBlank { act.contact }, act.subject, act.body.ifBlank { act.text })
-                        "set_alarm" -> AndroidTools.setAlarm(context, act.hour, act.minute, act.text.ifBlank { act.title })
-                        "set_timer" -> AndroidTools.setTimer(context, act.seconds, act.text.ifBlank { act.title })
-                        "navigate_maps" -> AndroidTools.navigateMaps(context, act.destination.ifBlank { act.query }.ifBlank { act.text })
-                        "search_web" -> AndroidTools.searchWeb(context, act.query.ifBlank { act.text })
-                        else -> null
-                    }
-
-                    if (toolRes != null) {
-                        AuraDebugLogger.log(context, "TOOL", toolRes.log)
-                        history.add(toolRes.log)
-                        if (toolRes.askUserDirectly != null) {
-                            lastRunContext = PreviousRunContext(rawGoal, toolRes.askUserDirectly, notes.toList())
-                            finishedCleanly = true
-                            AuraDebugLogger.finishRun(context, "Rückfrage", toolRes.askUserDirectly)
-                            uiCallback.onHudUpdate(false, round, "", "idle", false)
-                            uiCallback.onResult(toolRes.askUserDirectly, cfg.ttsEnabled)
-                            return
-                        }
-                        if (toolRes.success) {
-                            anyProgress = true
-                            lastActionWasUnsentType = false
-                            forceVisionNext = true
-                        } else {
-                            lastFailureReason = "Tool '${act.action}' fehlgeschlagen"
-                        }
-                        delay(toolRes.delayAfterMs)
-                        continue
-                    }
-
-                    // --- STAGE 3: VISUAL ACCESSIBILITY FALLBACK ---
-                    when (act.action) {
-                        "tap" -> {
-                            val id = act.id ?: continue
-                            val label = a11y.getElementLabel(id)
-                            if (cfg.safetyGuard && sensitiveRe.containsMatchIn(label)) {
-                                val def = CompletableDeferred<Boolean>()
-                                confirmDeferred = def
-                                uiCallback.onAskConfirm(label)
-                                if (!def.await()) { stop(silent = false); return }
-                            }
-                            val beforeHash = snapshot.screenText.hashCode()
-                            val ok = a11y.tapElement(id)
-                            delay(360)
-                            val afterSnap = a11y.captureScreenSnapshot(null, round)
-                            val changed = ok && !(afterSnap.packageName == snapshot.packageName &&
-                                afterSnap.screenText.hashCode() == beforeHash &&
-                                afterSnap.elements.size == snapshot.elements.size)
-                            if (!changed) {
-                                a11y.markElementBlocked(id, round + 2)
-                                lastFailureReason = "Klick auf \"$label\" hatte keine Wirkung"
-                                AuraDebugLogger.log(context, "TAP", "NO-OP [#$id \"$label\"] (ok=$ok)")
-                                history.add("NO-OP: tap [#$id \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
-                            } else {
-                                anyProgress = true
-                                lastActionWasUnsentType = false
-                                AuraDebugLogger.log(context, "TAP", "OK [#$id \"$label\"]")
-                                history.add("tap [#$id \"$label\"] -> ok")
-                            }
-                        }
-                        "tap_at" -> {
-                            val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
-                            if (ok) { anyProgress = true; lastActionWasUnsentType = false }
-                            else lastFailureReason = "Koordinaten-Klick fehlgeschlagen"
-                            AuraDebugLogger.log(context, "TAP_AT", "(${act.x}, ${act.y}) -> $ok")
-                            history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
-                        }
-                        "long_press" -> {
-                            val id = act.id ?: continue
-                            val label = a11y.getElementLabel(id)
-                            val ok = a11y.longPressElement(id)
-                            if (ok) { anyProgress = true; lastActionWasUnsentType = false }
-                            AuraDebugLogger.log(context, "LONG", "[#$id \"$label\"] -> $ok")
-                            history.add("long_press [#$id \"$label\"] -> ${if (ok) "ok" else "fail"}")
-                            delay(500)
-                        }
-                        "long_press_at" -> {
-                            val ok = a11y.longPressAtNormalized(act.x ?: 0.5, act.y ?: 0.35)
-                            if (ok) { anyProgress = true; lastActionWasUnsentType = false }
-                            AuraDebugLogger.log(context, "LONG_AT", "(${act.x}, ${act.y}) -> $ok")
-                            history.add("long_press_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
-                            delay(500)
-                        }
-                        "type" -> {
-                            val res = a11y.typeIntoElement(act.id, act.text, act.submit)
-                            AuraDebugLogger.log(context, "TYPE", "id=${act.id} text=\"${act.text.take(36)}\" | ${res.detail}")
-                            if (res.typedOk) {
-                                anyProgress = true
-                            } else {
-                                lastFailureReason = "Texteingabe fehlgeschlagen (${res.detail.take(48)})"
-                            }
-                            lastActionWasUnsentType = res.typedOk && !res.submittedOk
-                            val subNote = if (res.submittedOk) " + IME_ENTER ok" else if (act.submit) " (IME_ENTER nicht unterstützt -> Such-Button/Lupe tippen!)" else ""
-                            history.add("type [#${act.id}] \"${act.text.take(28)}\" -> ${if (res.typedOk) "ok$subNote" else "FAIL (${res.detail})"}")
-                        }
-                        "scroll" -> {
-                            a11y.scrollScreen(act.direction); anyProgress = true
-                            AuraDebugLogger.log(context, "SCROLL", act.direction)
-                            history.add("scroll ${act.direction}")
-                        }
-                        "swipe" -> {
-                            a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true
-                            AuraDebugLogger.log(context, "SWIPE", "(${act.x},${act.y})->(${act.x2},${act.y2})")
-                            history.add("swipe")
-                        }
-                        "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; AuraDebugLogger.log(context, "SYS", "back"); history.add("back") }
-                        "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; AuraDebugLogger.log(context, "SYS", "home"); history.add("home") }
-                        "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; AuraDebugLogger.log(context, "SYS", "recents"); history.add("recents") }
-                        "wait" -> { delay(1200); AuraDebugLogger.log(context, "WAIT", "1200ms"); history.add("wait") }
-                    }
-                    delay(320)
-                }
-
-                if (anyProgress) {
-                    stuckStreak = 0
-                } else {
-                    stuckStreak++
-                    forceVisionNext = true
-                }
-                delay(240)
+                finishedCleanly = true
+                AuraDebugLogger.finishRun(context, "Fehler", "Keine ausführbare Aktion erhalten.")
+                uiCallback.onHudUpdate(false, round, "", "idle", false)
+                uiCallback.onToast("Keine ausführbare Aktion erhalten.", "error")
+                return
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return

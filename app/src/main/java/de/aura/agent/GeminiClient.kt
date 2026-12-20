@@ -258,8 +258,14 @@ $elemText
                             throw RuntimeException("API-Limit (429) erreicht – bitte kurz warten.")
                         }
                         if (res.code == 503 && attempt < maxAttempts) {
-                            onStatus("API kurz ausgelastet – neuer Versuch…")
-                            delay(1400L * attempt)
+                            val fb = AuraStorage.getNextFallbackModel(activeModel)
+                            if (fb != null) {
+                                onStatus("503 ausgelastet – wechsle auf $fb…")
+                                activeModel = fb
+                            } else {
+                                onStatus("API kurz ausgelastet – neuer Versuch…")
+                            }
+                            delay(900L * attempt)
                             return@use null
                         }
                         if (!res.isSuccessful) {
@@ -290,8 +296,14 @@ $elemText
             } catch (e: Exception) {
                 lastError = e
                 if (attempt >= maxAttempts) throw e
-                onStatus("Verbindung klemmt – neuer Versuch…")
-                delay(1000L * attempt)
+                val fb = AuraStorage.getNextFallbackModel(activeModel)
+                if (fb != null) {
+                    onStatus("Timeout/Fehler – wechsle auf $fb…")
+                    activeModel = fb
+                } else {
+                    onStatus("Verbindung klemmt – neuer Versuch…")
+                }
+                delay(800L * attempt)
             }
         }
         throw (lastError ?: RuntimeException("Zeitüberschreitung bei der API-Anfrage."))

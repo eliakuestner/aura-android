@@ -175,6 +175,20 @@ class AuraAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun findElementIdByLabel(query: String): Int? {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return null
+        var exactId: Int? = null
+        var partialId: Int? = null
+        for ((id, node) in nodeMap) {
+            val t = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val d = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            if (t == q || d == q) { exactId = id; break }
+            if (partialId == null && (t.contains(q) || d.contains(q))) { partialId = id }
+        }
+        return exactId ?: partialId
+    }
+
     fun getElementLabel(id: Int): String {
         val n = nodeMap[id] ?: return "#$id"
         return (n.text?.toString() ?: n.contentDescription?.toString() ?: "#$id").take(36)

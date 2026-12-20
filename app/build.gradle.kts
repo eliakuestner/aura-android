@@ -11,8 +11,8 @@ android {
         applicationId = "de.aura.agent"
         minSdk = 30
         targetSdk = 36
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10
-        versionName = "2.0.1-android"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 11
+        versionName = "2.0.2-android"
     }
 
     buildTypes {
