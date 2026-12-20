@@ -23,12 +23,13 @@ data class DeviceProfileData(
     val preferredCalendarPkg: String?,
     val preferredMessengerPkg: String?,
     val preferredMailPkg: String?,
-    val preferredBrowserPkg: String?
+    val preferredBrowserPkg: String?,
+    val preferredClockPkg: String?
 )
 
 object DeviceProfile {
     private const val PREFS = "aura_android_prefs"
-    private const val KEY_PROFILE = "aura_device_profile_v2"
+    private const val KEY_PROFILE = "aura_device_profile_v3"
 
     private val moddedKeywords = listOf("revanced", "vanced", "rvx", "morphe", "extended")
 
@@ -83,9 +84,15 @@ object DeviceProfile {
         }
 
         fun pickBrowser(): String? {
-            return apps.firstOrNull { it.packageName == "com.android.chrome" }?.packageName
-                ?: apps.firstOrNull { it.packageName == "org.mozilla.firefox" }?.packageName
+            return apps.firstOrNull { it.packageName == "org.mozilla.firefox" }?.packageName
+                ?: apps.firstOrNull { it.packageName == "com.android.chrome" }?.packageName
                 ?: apps.firstOrNull { it.packageName == "com.sec.android.app.sbrowser" }?.packageName
+        }
+
+        fun pickClock(): String? {
+            return apps.firstOrNull { it.packageName == "com.sec.android.app.clockpackage" }?.packageName
+                ?: apps.firstOrNull { it.packageName == "com.google.android.deskclock" }?.packageName
+                ?: apps.firstOrNull { it.label.equals("uhr", true) || it.label.equals("clock", true) }?.packageName
         }
 
         val profile = DeviceProfileData(
@@ -98,7 +105,8 @@ object DeviceProfile {
             preferredCalendarPkg = pickCalendar(),
             preferredMessengerPkg = pickMessenger(),
             preferredMailPkg = pickMail(),
-            preferredBrowserPkg = pickBrowser()
+            preferredBrowserPkg = pickBrowser(),
+            preferredClockPkg = pickClock()
         )
 
         saveProfile(ctx, profile)
@@ -125,6 +133,7 @@ object DeviceProfile {
             put("msg", p.preferredMessengerPkg ?: "")
             put("mail", p.preferredMailPkg ?: "")
             put("browser", p.preferredBrowserPkg ?: "")
+            put("clock", p.preferredClockPkg ?: "")
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PROFILE, j.toString()).apply()
     }
@@ -151,7 +160,8 @@ object DeviceProfile {
                 preferredCalendarPkg = j.optString("cal").ifBlank { null },
                 preferredMessengerPkg = j.optString("msg").ifBlank { null },
                 preferredMailPkg = j.optString("mail").ifBlank { null },
-                preferredBrowserPkg = j.optString("browser").ifBlank { null }
+                preferredBrowserPkg = j.optString("browser").ifBlank { null },
+                preferredClockPkg = j.optString("clock").ifBlank { null }
             )
         } catch (_: Exception) { scanDevice(ctx) }
     }
@@ -162,10 +172,8 @@ object DeviceProfile {
         val profile = loadProfile(ctx)
         val apps = profile.apps
 
-        // 1. Exact package name
         apps.firstOrNull { it.packageName.equals(q, ignoreCase = true) }?.let { return it }
 
-        // 2. Smart category shortcuts (automatically finds Vanced/ReVanced/RVX!)
         if (q.contains("youtube music") || q == "yt music" || q == "ytm" || q == "musik" || q == "music") {
             profile.preferredMusicPkg?.let { pkg ->
                 apps.firstOrNull { it.packageName == pkg }?.let { return it }
@@ -191,14 +199,17 @@ object DeviceProfile {
                 apps.firstOrNull { it.packageName == pkg }?.let { return it }
             }
         }
+        if (q == "uhr" || q == "wecker" || q == "clock") {
+            profile.preferredClockPkg?.let { pkg ->
+                apps.firstOrNull { it.packageName == pkg }?.let { return it }
+            }
+        }
 
-        // 3. Exact label match (prefer modded variant if duplicates exist)
         val exactLabels = apps.filter { it.label.lowercase() == q }
         if (exactLabels.isNotEmpty()) {
             return exactLabels.firstOrNull { it.isModded } ?: exactLabels.first()
         }
 
-        // 4. Token & substring fuzzy match across ALL installed apps (no 2800-char cutoff!)
         val qTokens = q.split(Regex("[\\s._-]+")).filter { it.length >= 2 }
         val scored = apps.mapNotNull { app ->
             val l = app.label.lowercase()
@@ -224,7 +235,7 @@ object DeviceProfile {
         }
         return buildString {
             appendLine("GERÄT: ${p.manufacturer} ${p.model} (Android ${p.androidRelease}) · ${p.apps.size} Apps lokal indexiert")
-            appendLine("ERKANNTE STANDARD-APPS: Musik=${nameOf(p.preferredMusicPkg)} | Video=${nameOf(p.preferredYouTubePkg)} | Kalender=${nameOf(p.preferredCalendarPkg)} | Messenger=${nameOf(p.preferredMessengerPkg)} | Mail=${nameOf(p.preferredMailPkg)}")
+            appendLine("ERKANNTE STANDARD-APPS: Musik=${nameOf(p.preferredMusicPkg)} | Video=${nameOf(p.preferredYouTubePkg)} | Kalender=${nameOf(p.preferredCalendarPkg)} | Uhr=${nameOf(p.preferredClockPkg)} | Messenger=${nameOf(p.preferredMessengerPkg)} | Mail=${nameOf(p.preferredMailPkg)}")
         }.trim()
     }
 
@@ -234,6 +245,7 @@ object DeviceProfile {
         p.preferredMusicPkg?.let { pkg -> p.apps.firstOrNull { it.packageName == pkg }?.let { parts.add("Musik: ${it.label}") } }
         p.preferredYouTubePkg?.let { pkg -> p.apps.firstOrNull { it.packageName == pkg }?.let { parts.add("Video: ${it.label}") } }
         p.preferredCalendarPkg?.let { pkg -> p.apps.firstOrNull { it.packageName == pkg }?.let { parts.add("Kalender: ${it.label}") } }
+        p.preferredClockPkg?.let { pkg -> p.apps.firstOrNull { it.packageName == pkg }?.let { parts.add("Uhr: ${it.label}") } }
         return if (parts.isEmpty()) "Gerät bereit für lokale App-Auflösung" else parts.joinToString(" · ")
     }
 }

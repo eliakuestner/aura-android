@@ -85,6 +85,9 @@ Dein Handy löst Apps (inkl. Vanced/ReVanced/RVX) und Kontakte (inkl. Emojis/Spi
 - Timer stellen: {"action":"set_timer","seconds":300,"text":"Nudeln"}
 - Navigation: {"action":"navigate_maps","destination":"Künzelsau"}
 - Websuche: {"action":"search_web","query":"Wetter morgen Waldenburg"}
+- WLAN/Internet-Panel öffnen: {"action":"open_wifi_settings"} (IMMER nutzen statt Wischen bei WLAN/Internet!)
+- Schnelleinstellungen öffnen: {"action":"open_quick_settings"} (für Bluetooth, Nicht stören, Taschenlampe, Flugmodus)
+- Zwischenablage in WhatsApp: Nutze "{{CLIPBOARD}}" im "text" von send_whatsapp, um einen gerade kopierten Link einzufügen!
 
 3. VISUELLER FALLBACK (NUR FÜR SPEZIALFÄLLE & DEN LETZTEN KLICK):
 - Nutze "tap", "tap_at", "long_press", "long_press_at", "type" (mit "submit": true für Suchen/Enter!), "scroll", "swipe", "back", "home", "recents", "wait" für App-interne Aufgaben (z.B. Instagram kommentieren, Speichern/Senden tippen, Playlists verwalten).
@@ -202,6 +205,7 @@ $notesText
 
 AKTUELLER BILDSCHIRM:
 App: ${snapshot.packageName}
+Zwischenablage: ${AndroidTools.readClipboardText(ctx).take(120).ifBlank { "(leer)" }}
 Text: ${snapshot.screenText.ifBlank { "(Kein Text)" }}
 
 VERLAUF:

@@ -100,6 +100,7 @@ class AuraAgentEngine(
         val hardSafetyCap = 30
         var completionGuardRejects = 0
         var lastActionWasUnsentType = false
+        var justCopiedToClipboard = false
         var forceVisionNext = false
         var escalateNext = false
         var lastActionSig = ""
@@ -150,7 +151,7 @@ class AuraAgentEngine(
                 uiCallback.onHudUpdate(true, round, displayMsg, "thinking", preferTop)
 
                 val shouldTakeVision = cfg.visionEnabled && (
-                    round == 1 || forceVisionNext || escalateNext || completionGuardRejects > 0 || rawSnap.elements.size < 6
+                    round == 1 || forceVisionNext || escalateNext || rawSnap.elements.size < 6
                 )
                 forceVisionNext = false
                 val screenshot = if (shouldTakeVision) a11y.takeVisionScreenshotBase64() else null
@@ -207,7 +208,6 @@ class AuraAgentEngine(
 
                 val actions = response.actions.take(5)
 
-                // CRITICAL FIX: Always execute returned actions FIRST even if Gemini simultaneously set done=true!
                 if (actions.isNotEmpty()) {
                     val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}:${it.query}:${it.contact}:${it.x}:${it.y}" }
                     if (sig == lastActionSig) {
@@ -222,11 +222,18 @@ class AuraAgentEngine(
                     }
 
                     var anyProgress = false
+                    var anyToolNeedsFollowUp = false
+
                     for (act in actions) {
                         // --- STAGE 1: NATIVE ANDROID TOOL CATALOG ---
                         val toolRes: ToolExecutionResult? = when (act.action) {
                             "open_app" -> AndroidTools.openApp(context, act.text.ifBlank { act.query })
-                            "send_whatsapp" -> AndroidTools.sendWhatsApp(context, act.contact, act.text)
+                            "send_whatsapp" -> {
+                                if (justCopiedToClipboard) delay(350)
+                                val r = AndroidTools.sendWhatsApp(context, act.contact, act.text, autoAppendClipboard = justCopiedToClipboard)
+                                justCopiedToClipboard = false
+                                r
+                            }
                             "create_calendar_event" -> AndroidTools.createCalendarEvent(
                                 context, act.title.ifBlank { act.text }, act.date, act.time, act.durationMin, act.location, act.allDay
                             )
@@ -235,6 +242,7 @@ class AuraAgentEngine(
                             "compose_email" -> AndroidTools.composeEmail(context, act.to.ifBlank { act.contact }, act.subject, act.body.ifBlank { act.text })
                             "set_alarm" -> AndroidTools.setAlarm(context, act.hour, act.minute, act.text.ifBlank { act.title })
                             "set_timer" -> AndroidTools.setTimer(context, act.seconds, act.text.ifBlank { act.title })
+                            "open_wifi_settings" -> AndroidTools.openWifiSettings(context)
                             "navigate_maps" -> AndroidTools.navigateMaps(context, act.destination.ifBlank { act.query }.ifBlank { act.text })
                             "search_web" -> AndroidTools.searchWeb(context, act.query.ifBlank { act.text })
                             else -> null
@@ -255,6 +263,7 @@ class AuraAgentEngine(
                                 anyProgress = true
                                 lastActionWasUnsentType = false
                                 forceVisionNext = true
+                                if (toolRes.needsFollowUpClick) anyToolNeedsFollowUp = true
                             } else {
                                 lastFailureReason = "Tool '${act.action}' fehlgeschlagen"
                             }
@@ -264,8 +273,14 @@ class AuraAgentEngine(
 
                         // --- STAGE 3: VISUAL ACCESSIBILITY FALLBACK ---
                         when (act.action) {
+                            "open_quick_settings" -> {
+                                val ok = a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+                                if (ok) { anyProgress = true; forceVisionNext = true }
+                                AuraDebugLogger.log(context, "SYS", "quick_settings -> $ok")
+                                history.add("open_quick_settings -> ${if (ok) "ok" else "fail"}")
+                                delay(700)
+                            }
                             "tap" -> {
-                                // Fallback resolution if Gemini omitted id and passed text or x/y instead!
                                 val resolvedId = act.id ?: act.text.takeIf { it.isNotBlank() }?.let { a11y.findElementIdByLabel(it) }
                                 if (resolvedId != null) {
                                     val label = a11y.getElementLabel(resolvedId)
@@ -275,23 +290,31 @@ class AuraAgentEngine(
                                         uiCallback.onAskConfirm(label)
                                         if (!def.await()) { stop(silent = false); return }
                                     }
+                                    val isCopyBtn = label.contains("kopieren", ignoreCase = true) || label.contains("copy", ignoreCase = true)
                                     val beforeHash = snapshot.screenText.hashCode()
                                     val ok = a11y.tapElement(resolvedId)
                                     delay(380)
-                                    val afterSnap = a11y.captureScreenSnapshot(null, round)
-                                    val changed = ok && !(afterSnap.packageName == snapshot.packageName &&
-                                        afterSnap.screenText.hashCode() == beforeHash &&
-                                        afterSnap.elements.size == snapshot.elements.size)
-                                    if (!changed) {
-                                        a11y.markElementBlocked(resolvedId, round + 2)
-                                        lastFailureReason = "Klick auf \"$label\" hatte keine Wirkung"
-                                        AuraDebugLogger.log(context, "TAP", "NO-OP [#$resolvedId \"$label\"] (ok=$ok)")
-                                        history.add("NO-OP: tap [#$resolvedId \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
-                                    } else {
+                                    if (isCopyBtn && ok) {
+                                        justCopiedToClipboard = true
                                         anyProgress = true
-                                        lastActionWasUnsentType = false
-                                        AuraDebugLogger.log(context, "TAP", "OK [#$resolvedId \"$label\"]")
-                                        history.add("tap [#$resolvedId \"$label\"] -> ok")
+                                        AuraDebugLogger.log(context, "TAP", "OK [#$resolvedId \"$label\"] (Clipboard gemerkt)")
+                                        history.add("tap [#$resolvedId \"$label\"] -> ok (Link in Zwischenablage)")
+                                    } else {
+                                        val afterSnap = a11y.captureScreenSnapshot(null, round)
+                                        val changed = ok && !(afterSnap.packageName == snapshot.packageName &&
+                                            afterSnap.screenText.hashCode() == beforeHash &&
+                                            afterSnap.elements.size == snapshot.elements.size)
+                                        if (!changed) {
+                                            a11y.markElementBlocked(resolvedId, round + 2)
+                                            lastFailureReason = "Klick auf \"$label\" hatte keine Wirkung"
+                                            AuraDebugLogger.log(context, "TAP", "NO-OP [#$resolvedId \"$label\"] (ok=$ok)")
+                                            history.add("NO-OP: tap [#$resolvedId \"$label\"] hatte keine Wirkung (gesperrt für 2 Runden).")
+                                        } else {
+                                            anyProgress = true
+                                            lastActionWasUnsentType = false
+                                            AuraDebugLogger.log(context, "TAP", "OK [#$resolvedId \"$label\"]")
+                                            history.add("tap [#$resolvedId \"$label\"] -> ok")
+                                        }
                                     }
                                 } else if (act.x != null && act.y != null) {
                                     val ok = a11y.tapAtNormalized(act.x, act.y)
@@ -305,11 +328,27 @@ class AuraAgentEngine(
                                 }
                             }
                             "tap_at" -> {
-                                val ok = a11y.tapAtNormalized(act.x ?: 0.5, act.y ?: 0.5)
-                                if (ok) { anyProgress = true; lastActionWasUnsentType = false }
-                                else lastFailureReason = "Koordinaten-Klick fehlgeschlagen"
-                                AuraDebugLogger.log(context, "TAP_AT", "(${act.x}, ${act.y}) -> $ok")
-                                history.add("tap_at (${act.x}, ${act.y}) -> ${if (ok) "ok" else "fail"}")
+                                val tx = act.x ?: 0.5
+                                val ty = act.y ?: 0.5
+                                // WhatsApp Voice-Message Protection: prevent tapping bottom-right mic when no "Senden" button exists!
+                                val isWhatsAppBottomRight = snapshot.packageName == "com.whatsapp" &&
+                                    ((tx in 0.82..1.0 && ty in 0.85..1.0) || (tx in 820.0..1000.0 && ty in 850.0..1000.0))
+                                val hasSendBtn = snapshot.elements.any {
+                                    it.label.equals("Senden", true) || it.label.equals("Send", true)
+                                }
+                                val hasMicBtn = snapshot.elements.any {
+                                    it.label.contains("Sprachnachricht", true) || it.label.contains("Voice", true)
+                                }
+                                if (isWhatsAppBottomRight && hasMicBtn && !hasSendBtn) {
+                                    AuraDebugLogger.log(context, "GUARD", "WhatsApp-Mikrofon-Schutz: tap_at ($tx, $ty) blockiert (kein Senden-Button aktiv).")
+                                    history.add("BLOCKIERT: Unten rechts ist aktuell das Sprachnachrichten-Mikrofon (Nachricht bereits gesendet oder Textfeld leer).")
+                                } else {
+                                    val ok = a11y.tapAtNormalized(tx, ty)
+                                    if (ok) { anyProgress = true; lastActionWasUnsentType = false }
+                                    else lastFailureReason = "Koordinaten-Klick fehlgeschlagen"
+                                    AuraDebugLogger.log(context, "TAP_AT", "($tx, $ty) -> $ok")
+                                    history.add("tap_at ($tx, $ty) -> ${if (ok) "ok" else "fail"}")
+                                }
                             }
                             "long_press" -> {
                                 val resolvedId = act.id ?: act.text.takeIf { it.isNotBlank() }?.let { a11y.findElementIdByLabel(it) }
@@ -346,9 +385,17 @@ class AuraAgentEngine(
                                 history.add("scroll ${act.direction}")
                             }
                             "swipe" -> {
-                                a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true
-                                AuraDebugLogger.log(context, "SWIPE", "(${act.x},${act.y})->(${act.x2},${act.y2})")
-                                history.add("swipe")
+                                // If Gemini omitted swipe coords (common when trying to open Quick Settings), trigger native Quick Settings!
+                                if (act.x == null && act.y == null && act.x2 == null && act.y2 == null) {
+                                    val ok = a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+                                    if (ok) { anyProgress = true; forceVisionNext = true }
+                                    AuraDebugLogger.log(context, "SWIPE_FIX", "Koordinaten null -> GLOBAL_ACTION_QUICK_SETTINGS ($ok)")
+                                    history.add("swipe(null) -> Schnelleinstellungen geöffnet ($ok)")
+                                } else {
+                                    a11y.swipeNormalized(act.x ?: 0.5, act.y ?: 0.7, act.x2 ?: 0.5, act.y2 ?: 0.25); anyProgress = true
+                                    AuraDebugLogger.log(context, "SWIPE", "(${act.x},${act.y})->(${act.x2},${act.y2})")
+                                    history.add("swipe")
+                                }
                             }
                             "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; AuraDebugLogger.log(context, "SYS", "back"); history.add("back") }
                             "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; AuraDebugLogger.log(context, "SYS", "home"); history.add("home") }
@@ -365,26 +412,33 @@ class AuraAgentEngine(
                         forceVisionNext = true
                     }
 
-                    // If Gemini sent actions AND done=true, do one verification pass on the new screen instead of blindly trusting!
-                    if (response.done) {
-                        forceVisionNext = true
-                        completionGuardRejects++
-                        delay(450)
-                        continue
+                    // SMART DONE HANDLING:
+                    // If Gemini sent done=true together with a final click (e.g. Senden/Speichern) AND no tool still needs a follow-up click,
+                    // finish cleanly right away instead of looping back into WhatsApp voice messages or burning extra API quota!
+                    if (response.done && anyProgress && !anyToolNeedsFollowUp && !lastActionWasUnsentType) {
+                        val msg = response.summary.ifBlank { "Auftrag erledigt." }
+                        lastRunContext = PreviousRunContext(rawGoal, msg, notes.toList())
+                        AuraStorage.saveSessionMemory(context, rawGoal, msg, snapshot.packageName, response.entities)
+                        finishedCleanly = true
+                        AuraDebugLogger.finishRun(context, "Erledigt", msg)
+                        uiCallback.onHudUpdate(false, round, "", "idle", false)
+                        uiCallback.onResult(msg, cfg.ttsEnabled)
+                        return
                     }
+
                     delay(240)
                     continue
                 }
 
-                // Now handle done=true when actions is empty
+                // Handle done=true when actions is empty — ONLY trigger Guard if a real completion button is still visible or type wasn't submitted!
                 if (response.done) {
                     val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty())
-                    if (!isDirectAnswer && completionGuardRejects < 2) {
+                    if (!isDirectAnswer && completionGuardRejects < 1) {
                         val freshSnap = a11y.captureScreenSnapshot(null, round)
                         val openCompletionBtns = freshSnap.elements.filter {
                             !it.blocked && completionButtonRe.containsMatchIn(it.label)
                         }
-                        if (lastActionWasUnsentType || openCompletionBtns.isNotEmpty() || completionGuardRejects == 0) {
+                        if (lastActionWasUnsentType || openCompletionBtns.isNotEmpty()) {
                             completionGuardRejects++
                             forceVisionNext = true
                             val btnList = openCompletionBtns.take(4).joinToString(", ") { "[#${it.id} \"${it.label}\"]" }
@@ -394,8 +448,6 @@ class AuraAgentEngine(
                                 if (btnList.isNotBlank()) {
                                     append("Auf dem Bildschirm sind noch offene Abschluss-Buttons sichtbar: $btnList. ")
                                     append("Tippe JETZT den passenden Button (z.B. Posten/Senden/Speichern/Abspielen) an, falls der letzte Schritt noch fehlt! ")
-                                } else {
-                                    append("Prüfe am Screenshot, ob wirklich ALLE Kriterien (Datum, Speichern, Senden, Wiedergabe) erledigt sind. ")
                                 }
                                 append("Erst wenn wirklich nichts mehr offen ist, antworte erneut mit done:true.")
                             }

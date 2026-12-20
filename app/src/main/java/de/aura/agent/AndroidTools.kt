@@ -1,12 +1,15 @@
 package de.aura.agent
 
 import android.app.SearchManager
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.MediaStore
+import android.provider.Settings
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -16,10 +19,21 @@ data class ToolExecutionResult(
     val success: Boolean,
     val log: String,
     val delayAfterMs: Long = 1100L,
-    val askUserDirectly: String? = null
+    val askUserDirectly: String? = null,
+    val needsFollowUpClick: Boolean = false
 )
 
 object AndroidTools {
+
+    fun readClipboardText(ctx: Context): String {
+        return try {
+            val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cb.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(ctx)?.toString()?.trim().orEmpty()
+            } else ""
+        } catch (_: Exception) { "" }
+    }
 
     private fun startIntent(ctx: Context, intent: Intent): Boolean {
         return try {
@@ -44,7 +58,7 @@ object AndroidTools {
         )
     }
 
-    fun sendWhatsApp(ctx: Context, contactQuery: String, message: String): ToolExecutionResult {
+    fun sendWhatsApp(ctx: Context, contactQuery: String, rawMessage: String, autoAppendClipboard: Boolean = false): ToolExecutionResult {
         when (val res = ContactResolver.findPhoneContact(ctx, contactQuery)) {
             is ContactSearchResult.PermissionMissing -> {
                 return ToolExecutionResult(
@@ -70,7 +84,15 @@ object AndroidTools {
             }
             is ContactSearchResult.Found -> {
                 val c = res.contact
-                val encMsg = URLEncoder.encode(message, "UTF-8")
+                val clip = readClipboardText(ctx)
+                var finalMsg = rawMessage.trim()
+                if (finalMsg.contains("{{CLIPBOARD}}")) {
+                    finalMsg = finalMsg.replace("{{CLIPBOARD}}", clip).trim()
+                } else if (autoAppendClipboard && clip.isNotBlank() && !finalMsg.contains(clip)) {
+                    finalMsg = if (finalMsg.isBlank()) clip else "$finalMsg $clip"
+                }
+
+                val encMsg = URLEncoder.encode(finalMsg, "UTF-8")
                 val url = "https://api.whatsapp.com/send?phone=${c.phoneWhatsApp}&text=$encMsg"
                 val waPkg = DeviceProfile.loadProfile(ctx).preferredMessengerPkg
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -79,8 +101,9 @@ object AndroidTools {
                 val ok = startIntent(ctx, intent) || startIntent(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 return ToolExecutionResult(
                     success = ok,
-                    log = "send_whatsapp -> Chat mit \"${c.displayName}\" geöffnet & Text eingetragen. JETZT noch auf den Senden-Button tippen!",
-                    delayAfterMs = 1600L
+                    log = "send_whatsapp -> Chat mit \"${c.displayName}\" geöffnet & Text eingetragen (\"${finalMsg.take(60)}\"). JETZT noch einmal auf 'Senden' tippen!",
+                    delayAfterMs = 1600L,
+                    needsFollowUpClick = true
                 )
             }
         }
@@ -135,6 +158,7 @@ object AndroidTools {
 
         val startMs = cal.timeInMillis
         val endMs = startMs + (durationMin.coerceIn(15, 720) * 60_000L)
+        val calPkg = DeviceProfile.loadProfile(ctx).preferredCalendarPkg
 
         val intent = Intent(Intent.ACTION_INSERT).apply {
             data = CalendarContract.Events.CONTENT_URI
@@ -145,13 +169,15 @@ object AndroidTools {
             }
             putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, isAllDay)
             if (location.isNotBlank()) putExtra(CalendarContract.Events.EVENT_LOCATION, location)
+            if (!calPkg.isNullOrBlank()) setPackage(calPkg)
         }
 
-        val ok = startIntent(ctx, intent)
+        val ok = startIntent(ctx, intent) || startIntent(ctx, Intent(intent).apply { setPackage(null) })
         return ToolExecutionResult(
             success = ok,
-            log = "create_calendar_event \"$title\" ($dateStr ${if (isAllDay) "Ganztägig" else timeStr}) -> Kalender-Formular fertig ausgefüllt geöffnet. JETZT nur noch auf 'Speichern' tippen!",
-            delayAfterMs = 1500L
+            log = "create_calendar_event \"$title\" ($dateStr ${if (isAllDay) "Ganztägig" else timeStr}) -> Kalender-Formular fertig ausgefüllt geöffnet. JETZT auf 'Speichern' tippen!",
+            delayAfterMs = 1500L,
+            needsFollowUpClick = true
         )
     }
 
@@ -167,17 +193,18 @@ object AndroidTools {
             return ToolExecutionResult(
                 success = true,
                 log = "play_music \"$query\" in ${musicPkg ?: "Standard-Musik-App"} gestartet. Prüfe am Bildschirm, ob Wiedergabe läuft (sonst Play/Shuffle tippen).",
-                delayAfterMs = 1800L
+                delayAfterMs = 1800L,
+                needsFollowUpClick = true
             )
         }
-        // Fallback: open the detected music app directly
         if (!musicPkg.isNullOrBlank()) {
             ctx.packageManager.getLaunchIntentForPackage(musicPkg)?.let { launch ->
                 if (startIntent(ctx, launch)) {
                     return ToolExecutionResult(
                         success = true,
-                        log = "Musik-App ($musicPkg) geöffnet (Direkt-Play-Intent nicht unterstützt). Suche jetzt visuell nach \"$query\" und starte die Wiedergabe.",
-                        delayAfterMs = 1500L
+                        log = "Musik-App ($musicPkg) geöffnet. Suche jetzt visuell nach \"$query\" und starte die Wiedergabe.",
+                        delayAfterMs = 1500L,
+                        needsFollowUpClick = true
                     )
                 }
             }
@@ -216,36 +243,56 @@ object AndroidTools {
         return ToolExecutionResult(
             success = ok,
             log = "compose_email an \"$resolvedEmail\" (Betreff: \"$subject\") -> Entwurf geöffnet. Prüfe Entwurf und tippe Senden (falls gewünscht).",
-            delayAfterMs = 1500L
+            delayAfterMs = 1500L,
+            needsFollowUpClick = true
         )
     }
 
     fun setAlarm(ctx: Context, hour: Int, minute: Int, label: String): ToolExecutionResult {
+        val clockPkg = DeviceProfile.loadProfile(ctx).preferredClockPkg
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
             putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
             if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            if (!clockPkg.isNullOrBlank()) setPackage(clockPkg)
         }
-        val ok = startIntent(ctx, intent)
+        val ok = startIntent(ctx, intent) || startIntent(ctx, Intent(intent).apply { setPackage(null); putExtra(AlarmClock.EXTRA_SKIP_UI, false) })
         return ToolExecutionResult(
             success = ok,
-            log = "set_alarm %02d:%02d \"%s\" -> %s".format(hour, minute, label, if (ok) "ok" else "fail"),
+            log = "set_alarm %02d:%02d \"%s\" (%s) -> %s".format(hour, minute, label, clockPkg ?: "System", if (ok) "ok" else "fail"),
             delayAfterMs = 1200L
         )
     }
 
     fun setTimer(ctx: Context, seconds: Int, label: String): ToolExecutionResult {
+        val clockPkg = DeviceProfile.loadProfile(ctx).preferredClockPkg
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
             if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            if (!clockPkg.isNullOrBlank()) setPackage(clockPkg)
         }
-        val ok = startIntent(ctx, intent)
+        val ok = startIntent(ctx, intent) || startIntent(ctx, Intent(intent).apply { setPackage(null); putExtra(AlarmClock.EXTRA_SKIP_UI, false) })
         return ToolExecutionResult(
             success = ok,
-            log = "set_timer ${seconds}s \"$label\" -> ${if (ok) "ok" else "fail"}",
+            log = "set_timer ${seconds}s \"$label\" (${clockPkg ?: "System"}) -> ${if (ok) "ok" else "fail"}",
             delayAfterMs = 1200L
+        )
+    }
+
+    fun openWifiSettings(ctx: Context): ToolExecutionResult {
+        val panelIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+        } else {
+            Intent(Settings.ACTION_WIFI_SETTINGS)
+        }
+        val ok = startIntent(ctx, panelIntent) || startIntent(ctx, Intent(Settings.ACTION_WIFI_SETTINGS))
+        return ToolExecutionResult(
+            success = ok,
+            log = "open_wifi_settings -> WLAN/Internet-Panel geöffnet. Tippe jetzt den WLAN-Schalter an.",
+            delayAfterMs = 1200L,
+            needsFollowUpClick = true
         )
     }
 

@@ -405,51 +405,72 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         evalHud("window.AuraUI && window.AuraUI.showContinue(${JSONObject.quote(message)});")
     }
 
-    private fun startNativeVoice() {
+    private fun releaseRecognizer() {
+        try { speechRecognizer?.cancel() } catch (_: Exception) {}
+        try { speechRecognizer?.destroy() } catch (_: Exception) {}
+        speechRecognizer = null
+    }
+
+    private fun startNativeVoice(retryCount: Int = 0) {
         mainHandler.post {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                 onToast("Spracherkennung auf diesem Gerät nicht verfügbar.", "error")
                 return@post
             }
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        setEffectsMode("listening")
-                        evalHud("window.AuraUI.setVoiceListening(true);")
+            releaseRecognizer()
+            // Brief delay ensures Android SpeechService binder is cleanly released before re-opening!
+            mainHandler.postDelayed({
+                try {
+                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                        setRecognitionListener(object : RecognitionListener {
+                            override fun onReadyForSpeech(params: Bundle?) {
+                                setEffectsMode("listening")
+                                evalHud("window.AuraUI.setVoiceListening(true);")
+                            }
+                            override fun onBeginningOfSpeech() {}
+                            override fun onRmsChanged(rmsdB: Float) {}
+                            override fun onBufferReceived(buffer: ByteArray?) {}
+                            override fun onEndOfSpeech() { evalHud("window.AuraUI.setVoiceListening(false);") }
+                            override fun onError(error: Int) {
+                                releaseRecognizer()
+                                if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && retryCount < 1) {
+                                    mainHandler.postDelayed({ startNativeVoice(retryCount + 1) }, 260L)
+                                    return
+                                }
+                                setEffectsMode("idle")
+                                evalHud("window.AuraUI.setVoiceListening(false);")
+                            }
+                            override fun onPartialResults(partialResults: Bundle?) {
+                                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                                if (text.isNotBlank()) evalHud("window.AuraUI.setVoicePartial(${JSONObject.quote(text)});")
+                            }
+                            override fun onResults(results: Bundle?) {
+                                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                                releaseRecognizer()
+                                if (text.isBlank()) setEffectsMode("idle")
+                                evalHud("window.AuraUI.setVoiceResult(${JSONObject.quote(text)});")
+                            }
+                            override fun onEvent(eventType: Int, params: Bundle?) {}
+                        })
                     }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { evalHud("window.AuraUI.setVoiceListening(false);") }
-                    override fun onError(error: Int) {
-                        setEffectsMode("idle")
-                        evalHud("window.AuraUI.setVoiceListening(false);")
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (text.isNotBlank()) evalHud("window.AuraUI.setVoicePartial(${JSONObject.quote(text)});")
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (text.isBlank()) setEffectsMode("idle")
-                        evalHud("window.AuraUI.setVoiceResult(${JSONObject.quote(text)});")
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            }
-            speechRecognizer?.startListening(intent)
+                    speechRecognizer?.startListening(intent)
+                } catch (_: Exception) {
+                    releaseRecognizer()
+                    setEffectsMode("idle")
+                    evalHud("window.AuraUI.setVoiceListening(false);")
+                }
+            }, 140L)
         }
     }
 
     private fun stopNativeVoice() {
         mainHandler.post {
-            try { speechRecognizer?.stopListening(); speechRecognizer?.cancel() } catch (_: Exception) {}
+            releaseRecognizer()
             setEffectsMode("idle")
             evalHud("window.AuraUI.setVoiceListening(false);")
         }
@@ -493,7 +514,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v2.0.2 bereit")
+            .setContentTitle("AURA v2.0.3 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

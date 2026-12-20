@@ -62,6 +62,7 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
+    private val labelMap = mutableMapOf<Int, String>()
     private val blockedSignatures = mutableMapOf<String, Int>()
     private var lastKeyboardOpen = false
 
@@ -88,33 +89,81 @@ class AuraAccessibilityService : AccessibilityService() {
         blockedSignatures[getElementLabel(id)] = untilRound
     }
 
+    // Collects text from clickable One UI containers whose label lives in a child TextView (e.g. "Speichern", "Abbrechen")
+    private fun collectDescendantLabel(node: AccessibilityNodeInfo, maxDepth: Int = 3): String {
+        val parts = mutableListOf<String>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > maxDepth || parts.size >= 3) return
+            val t = n.text?.toString()?.trim().orEmpty()
+            val c = n.contentDescription?.toString()?.trim().orEmpty()
+            val chosen = t.ifBlank { c }
+            if (chosen.isNotBlank() && chosen !in parts) parts.add(chosen)
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        for (i in 0 until node.childCount) walk(node.getChild(i), 1)
+        return parts.joinToString(" ").replace(Regex("\\s+"), " ").take(72)
+    }
+
     fun captureScreenSnapshot(screenshotBase64: String? = null, currentRound: Int = 1): ScreenSnapshot {
         nodeMap.clear()
+        labelMap.clear()
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
         val screenH = dm.heightPixels.coerceAtLeast(1)
         val kbOpen = isKeyboardOpen()
 
-        val root = rootInActiveWindow ?: return ScreenSnapshot(
-            packageName = "unknown", screenText = "(Kein aktives Fenster erkannt)",
-            elements = emptyList(), screenshotBase64 = screenshotBase64, keyboardOpen = kbOpen
-        )
+        // Multi-window scan: collect ALL visible application & system windows so popups (e.g. Calendar autocomplete)
+        // never hide the main window's "Speichern" / "Abbrechen" buttons underneath!
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            val allWins = windows.orEmpty()
+                .filter {
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
+                        it.type == AccessibilityWindowInfo.TYPE_SYSTEM
+                }
+                .sortedByDescending { it.layer }
+            for (w in allWins) {
+                val r = w.root ?: continue
+                val p = r.packageName?.toString().orEmpty()
+                if (p == "de.aura.agent") continue
+                if (roots.none { it == r }) roots.add(r)
+            }
+        } catch (_: Exception) {}
 
-        val pkg = root.packageName?.toString() ?: "unknown"
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null && activeRoot.packageName?.toString() != "de.aura.agent" && roots.none { it == activeRoot }) {
+            roots.add(0, activeRoot)
+        }
+
+        if (roots.isEmpty()) {
+            return ScreenSnapshot(
+                packageName = activeRoot?.packageName?.toString() ?: "unknown",
+                screenText = "(Kein aktives Fenster erkannt)",
+                elements = emptyList(),
+                screenshotBase64 = screenshotBase64,
+                keyboardOpen = kbOpen
+            )
+        }
+
+        val pkg = roots.firstOrNull { it.packageName?.toString() != "com.android.systemui" }?.packageName?.toString()
+            ?: roots.first().packageName?.toString()
+            ?: "unknown"
+
         val elements = mutableListOf<UiElement>()
         val textParts = mutableListOf<String>()
+        val seenBoundsLabels = mutableSetOf<String>()
         var idCounter = 1
 
         fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 28 || elements.size >= 85) return
+            if (node == null || depth > 28 || elements.size >= 95) return
             if (!node.isVisibleToUser) return
 
             val text = node.text?.toString()?.trim().orEmpty()
             val desc = node.contentDescription?.toString()?.trim().orEmpty()
             val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.trim().orEmpty() else ""
-            val label = (text.ifBlank { desc }.ifBlank { hint }).replace(Regex("\\s+"), " ").take(72)
+            var label = (text.ifBlank { desc }.ifBlank { hint }).replace(Regex("\\s+"), " ").take(72)
 
-            if (text.isNotBlank() && textParts.size < 60) textParts.add(text.take(120))
+            if (text.isNotBlank() && textParts.size < 65) textParts.add(text.take(120))
 
             val rect = Rect()
             node.getBoundsInScreen(rect)
@@ -122,26 +171,36 @@ class AuraAccessibilityService : AccessibilityService() {
                 rect.bottom > 0 && rect.top < screenH && rect.right > 0 && rect.left < screenW
 
             val isInteractive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable || node.isLongClickable
+
+            // If clickable container has no own label (One UI Pill buttons like "Speichern"), pull label from children!
+            if (validBounds && isInteractive && label.isBlank() && !node.isEditable && node.childCount in 1..6) {
+                label = collectDescendantLabel(node, 3)
+            }
+
             if (validBounds && isInteractive && (label.isNotBlank() || node.isEditable)) {
-                val id = idCounter++
-                nodeMap[id] = node
-                val shortClass = node.className?.toString()?.substringAfterLast('.') ?: "View"
                 val finalLabel = label.ifBlank { "(Eingabefeld)" }
-                val isBlocked = (blockedSignatures[finalLabel.take(36)] ?: 0) >= currentRound
-                elements.add(
-                    UiElement(
-                        id = id, className = shortClass, label = finalLabel,
-                        clickable = node.isClickable, editable = node.isEditable, blocked = isBlocked,
-                        rect = rect,
-                        centerXNorm = rect.exactCenterX().toDouble() / screenW.toDouble(),
-                        centerYNorm = rect.exactCenterY().toDouble() / screenH.toDouble()
+                val dedupKey = "${finalLabel.lowercase()}|${rect.centerX() / 24}|${rect.centerY() / 24}"
+                if (seenBoundsLabels.add(dedupKey)) {
+                    val id = idCounter++
+                    nodeMap[id] = node
+                    labelMap[id] = finalLabel
+                    val shortClass = node.className?.toString()?.substringAfterLast('.') ?: "View"
+                    val isBlocked = (blockedSignatures[finalLabel.take(36)] ?: 0) >= currentRound
+                    elements.add(
+                        UiElement(
+                            id = id, className = shortClass, label = finalLabel,
+                            clickable = node.isClickable, editable = node.isEditable, blocked = isBlocked,
+                            rect = rect,
+                            centerXNorm = rect.exactCenterX().toDouble() / screenW.toDouble(),
+                            centerYNorm = rect.exactCenterY().toDouble() / screenH.toDouble()
+                        )
                     )
-                )
+                }
             }
             for (i in 0 until node.childCount) traverse(node.getChild(i), depth + 1)
         }
 
-        traverse(root, 0)
+        for (r in roots) traverse(r, 0)
         return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64, kbOpen)
     }
 
@@ -180,25 +239,28 @@ class AuraAccessibilityService : AccessibilityService() {
         if (q.isBlank()) return null
         var exactId: Int? = null
         var partialId: Int? = null
-        for ((id, node) in nodeMap) {
-            val t = node.text?.toString()?.trim()?.lowercase().orEmpty()
-            val d = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-            if (t == q || d == q) { exactId = id; break }
-            if (partialId == null && (t.contains(q) || d.contains(q))) { partialId = id }
+        for ((id, lbl) in labelMap) {
+            val l = lbl.lowercase()
+            if (l == q) { exactId = id; break }
+            if (partialId == null && l.contains(q)) { partialId = id }
         }
         return exactId ?: partialId
     }
 
     fun getElementLabel(id: Int): String {
+        labelMap[id]?.let { return it.take(36) }
         val n = nodeMap[id] ?: return "#$id"
         return (n.text?.toString() ?: n.contentDescription?.toString() ?: "#$id").take(36)
     }
 
-    fun openUrlFastPath(url: String): Boolean {
-        return try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-            true
-        } catch (_: Exception) { false }
+    // Properly scales 0.0..1.0 normalized coords, 0..1000 Gemini grid coords, OR raw pixel coords!
+    private fun toScreenCoord(value: Double, screenDim: Int): Float {
+        val px = when {
+            value in 0.0..1.0 -> (value * screenDim).toFloat()
+            value in 1.0001..1000.0 -> ((value / 1000.0) * screenDim).toFloat()
+            else -> value.toFloat()
+        }
+        return px.coerceIn(2f, (screenDim - 2).toFloat().coerceAtLeast(2f))
     }
 
     private suspend fun withSmartDodge(targetY: Float, block: suspend () -> Boolean): Boolean {
@@ -227,8 +289,8 @@ class AuraAccessibilityService : AccessibilityService() {
 
     suspend fun tapAtNormalized(x: Double, y: Double): Boolean {
         val dm = resources.displayMetrics
-        val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
-        val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
+        val px = toScreenCoord(x, dm.widthPixels)
+        val py = toScreenCoord(y, dm.heightPixels)
         return withSmartDodge(py) { dispatchTap(px, py, 65L) }
     }
 
@@ -241,8 +303,8 @@ class AuraAccessibilityService : AccessibilityService() {
 
     suspend fun longPressAtNormalized(x: Double, y: Double): Boolean {
         val dm = resources.displayMetrics
-        val px = if (x in 0.0..1.0) (x * dm.widthPixels).toFloat() else x.toFloat()
-        val py = if (y in 0.0..1.0) (y * dm.heightPixels).toFloat() else y.toFloat()
+        val px = toScreenCoord(x, dm.widthPixels)
+        val py = toScreenCoord(y, dm.heightPixels)
         return withSmartDodge(py) { dispatchTap(px, py, 780L) }
     }
 
@@ -260,7 +322,6 @@ class AuraAccessibilityService : AccessibilityService() {
         val focusedNode = try { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
         val mappedNode = if (id != null) nodeMap[id] else null
 
-        // Resolve the actual editable EditText: prefer editable mapped node -> editable child -> already-focused input!
         val target: AccessibilityNodeInfo = when {
             mappedNode != null && mappedNode.isEditable -> mappedNode
             mappedNode != null && findEditableChild(mappedNode) != null -> findEditableChild(mappedNode)!!
@@ -272,7 +333,6 @@ class AuraAccessibilityService : AccessibilityService() {
 
         val targetClass = target.className?.toString()?.substringAfterLast('.') ?: "View"
 
-        // Only tap the field if it is NOT already focused (prevents accidental unfocus/overlay collision!)
         if (!target.isFocused) {
             val r = Rect(); target.getBoundsInScreen(r)
             if (r.width() > 4 && r.height() > 4) {
@@ -283,18 +343,15 @@ class AuraAccessibilityService : AccessibilityService() {
             delay(100)
         }
 
-        // Method 1: Native ACTION_SET_TEXT
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         var typedOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         var methodUsed = "SET_TEXT"
 
-        // Method 2: Fallback via focused node if mapped node rejected SET_TEXT
         if (!typedOk && focusedNode != null && focusedNode !== target) {
             typedOk = focusedNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             if (typedOk) methodUsed = "FOCUS_SET_TEXT"
         }
 
-        // Method 3: Clipboard + ACTION_PASTE fallback (essential for custom search bars like YouTube Music / ReVanced!)
         if (!typedOk) {
             try {
                 val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -308,7 +365,6 @@ class AuraAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Submit via native ACTION_IME_ENTER if requested
         var submittedOk = false
         if (typedOk && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             delay(200)
@@ -333,33 +389,11 @@ class AuraAccessibilityService : AccessibilityService() {
 
     suspend fun swipeNormalized(x1: Double, y1: Double, x2: Double, y2: Double): Boolean {
         val dm = resources.displayMetrics
-        val px1 = if (x1 in 0.0..1.0) (x1 * dm.widthPixels).toFloat() else x1.toFloat()
-        val py1 = if (y1 in 0.0..1.0) (y1 * dm.heightPixels).toFloat() else y1.toFloat()
-        val px2 = if (x2 in 0.0..1.0) (x2 * dm.widthPixels).toFloat() else x2.toFloat()
-        val py2 = if (y2 in 0.0..1.0) (y2 * dm.heightPixels).toFloat() else y2.toFloat()
+        val px1 = toScreenCoord(x1, dm.widthPixels)
+        val py1 = toScreenCoord(y1, dm.heightPixels)
+        val px2 = toScreenCoord(x2, dm.widthPixels)
+        val py2 = toScreenCoord(y2, dm.heightPixels)
         return dispatchSwipe(px1, py1, px2, py2, 360L)
-    }
-
-    fun openAppByName(query: String): Boolean {
-        val q = query.trim().lowercase()
-        val pm = packageManager
-        pm.getLaunchIntentForPackage(query.trim())?.let { intent ->
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
-            return true
-        }
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
-        val exact = apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase() == q }
-        val fuzzy = exact ?: apps.firstOrNull {
-            val label = it.loadLabel(pm).toString().lowercase()
-            val pkg = it.activityInfo.packageName.lowercase()
-            label.contains(q) || pkg.contains(q)
-        } ?: return false
-        val launch = pm.getLaunchIntentForPackage(fuzzy.activityInfo.packageName) ?: return false
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(launch)
-        return true
     }
 
     private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean = withTimeoutOrNull(3000L) {

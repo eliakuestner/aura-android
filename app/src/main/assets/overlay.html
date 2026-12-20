@@ -307,8 +307,9 @@
       promptWrap.classList.add("open");
       promptInput.value = "";
       autoGrow(promptInput, 42, 120);
+      promptInput.blur();
       syncWindowMode();
-      window.AuraBridge?.startVoiceInput();
+      setTimeout(() => { if (pillOpen && !running) window.AuraBridge?.startVoiceInput(); }, 120);
     }
 
     function closePrompt() {
@@ -341,7 +342,7 @@
       window.AuraBridge?.startFollowUp(text);
     }
 
-    promptInput.addEventListener("focus", () => { if (listening && voiceTarget === "main") window.AuraBridge?.stopVoiceInput(); });
+    promptInput.addEventListener("pointerdown", () => { if (listening && voiceTarget === "main") window.AuraBridge?.stopVoiceInput(); });
     promptInput.addEventListener("input", () => autoGrow(promptInput, 42, 120));
     promptInput.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitPrompt(); }
@@ -352,7 +353,7 @@
     });
     sendBtn.addEventListener("click", submitPrompt);
 
-    followupInput.addEventListener("focus", () => { if (listening && voiceTarget === "followup") window.AuraBridge?.stopVoiceInput(); });
+    followupInput.addEventListener("pointerdown", () => { if (listening && voiceTarget === "followup") window.AuraBridge?.stopVoiceInput(); });
     followupInput.addEventListener("input", () => autoGrow(followupInput, 42, 92));
     followupInput.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitFollowUp(); }
