@@ -119,7 +119,7 @@
         <div class="brand-orb"></div>
         <div>
           <h1>AURA</h1>
-          <span class="chip-ver">v1.2.0 · Material You</span>
+          <span class="chip-ver">v2.0.0 · Tool Engine</span>
         </div>
       </div>
     </header>
@@ -146,6 +146,13 @@
         </div>
         <button id="perm-a11y" class="tonal-pill" type="button">Aktivieren</button>
       </div>
+      <div class="perm-row">
+        <div class="perm-info">
+          <span class="perm-title">Kontakte (lokal)</span>
+          <span class="perm-sub">Fuzzy-Suche für WhatsApp & Mail</span>
+        </div>
+        <button id="perm-contacts" class="tonal-pill" type="button">Erlauben</button>
+      </div>
     </section>
 
     <section class="m3-card">
@@ -153,7 +160,7 @@
       <div class="perm-row">
         <div class="perm-info">
           <span class="perm-title" id="apps-count-title">Installierte Apps</span>
-          <span class="perm-sub">AURA kennt alle Apps & startet sie direkt</span>
+          <span class="perm-sub" id="device-summary-sub">Geräte-Profil wird geladen…</span>
         </div>
         <button id="btn-rescan-apps" class="tonal-pill" type="button">Neu scannen</button>
       </div>
@@ -294,6 +301,12 @@
       pA11y.textContent = st.hasAccessibility ? "Aktiv ✓" : "Aktivieren";
       pA11y.classList.toggle("ok", !!st.hasAccessibility);
 
+      const pCon = $("#perm-contacts");
+      pCon.textContent = st.hasContacts ? "Aktiv ✓" : "Erlauben";
+      pCon.classList.toggle("ok", !!st.hasContacts);
+
+      if (st.deviceSummary) $("#device-summary-sub").textContent = st.deviceSummary;
+
       btnOverlay.textContent = st.overlayRunning ? "AURA deaktivieren" : "AURA aktivieren";
       btnOverlay.classList.toggle("running", !!st.overlayRunning);
 
@@ -306,6 +319,7 @@
 
     $("#perm-overlay").addEventListener("click", () => window.SettingsBridge?.requestOverlayPermission());
     $("#perm-a11y").addEventListener("click", () => window.SettingsBridge?.requestAccessibilityPermission());
+    $("#perm-contacts").addEventListener("click", () => window.SettingsBridge?.requestContactsPermission());
     $("#btn-rescan-apps").addEventListener("click", () => {
       const count = window.SettingsBridge?.rescanApps() || 0;
       statusMsg.textContent = `✓ ${count} installierte Apps aktualisiert.`;

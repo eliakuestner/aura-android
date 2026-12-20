@@ -193,40 +193,39 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             setPadding((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt())
         }
 
-        // Centered Red Circular Stop Button above the Material You Thought Card
+        // Centered Material 3 Stop FAB (48dp) above the Material You Thought Card
         val stopCircleBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#DC2626"))
+            setColor(Color.parseColor("#D93025"))
         }
-        val stopSize = (40 * dp).toInt()
+        val stopSize = (48 * dp).toInt()
         val stopBtn = TextView(this).apply {
             text = "✕"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = stopCircleBg
-            elevation = 8 * dp
+            elevation = 10 * dp
             layoutParams = LinearLayout.LayoutParams(stopSize, stopSize).apply {
-                bottomMargin = (10 * dp).toInt()
+                bottomMargin = (12 * dp).toInt()
             }
             setOnClickListener { engine.stop(silent = false) }
         }
         thoughtContainer.addView(stopBtn)
 
-        // Clean Material You Surface Card (no #1, no ..., no neon outlines!)
+        // Clean Material 3 Expressive Surface Card (28dp radius, generous padding, no harsh border)
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 26 * dp
+            cornerRadius = 28 * dp
             setColor(surfaceColor)
-            setStroke((1f * dp).toInt(), Color.parseColor("#24FFFFFF"))
         }
         val cardBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = cardBg
-            elevation = 10 * dp
-            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
+            elevation = 12 * dp
+            setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (16 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -260,7 +259,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (46 * dp).toInt()
+            y = (54 * dp).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 blurBehindRadius = (24 * dp).toInt()
@@ -273,7 +272,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         if (thoughtContainer.visibility != View.VISIBLE) return
         val dp = resources.displayMetrics.density
         val newGravity = if (atTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        val newY = if (atTop) (52 * dp).toInt() else (46 * dp).toInt()
+        val newY = if (atTop) (52 * dp).toInt() else (54 * dp).toInt()
         if (thoughtParams.gravity != newGravity || thoughtParams.y != newY) {
             thoughtParams.gravity = newGravity
             thoughtParams.y = newY
@@ -325,14 +324,14 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 "result" -> {
                     // Compact bottom window: screen above stays 100% scrollable & clickable!
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (360 * dp).toInt()
+                    hudParams.height = (410 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 }
                 "confirm" -> {
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (140 * dp).toInt()
+                    hudParams.height = (180 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -487,7 +486,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v1.2 bereit")
+            .setContentTitle("AURA v2.0 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

@@ -1,7 +1,6 @@
-# AURA Android Agent v1.2.0 (Material You Edition)
+# AURA Android Agent v2.0.0 (3-Stufen Tool-Architektur)
 
-- **Hardcodierter „Letzter-Schritt“-Wächter in Kotlin:** Lehnt `done: true` automatisch ab, wenn noch offene Buttons (*Posten, Senden, Speichern, Abspielen*) sichtbar sind oder gerade erst getippt wurde, und nennt der KI die exakte Element-ID.
-- **Echtzeit-Tastatur-Erkennung + `ACTION_IME_ENTER`:** Die Gedanken-Pille gleitet sofort nach oben, sobald die Tastatur oder ein unteres Eingabefeld aktiv ist; Suchen/Enter wird direkt am Eingabefeld ausgelöst.
-- **Modernes Material-You-Design:** Alle Overlays (Kamera-Eingabe, Gedanken-Pille, Abschluss-Karte) nutzen dynamische Systemfarben – ohne `#`-Badge, ohne Punkte, ohne Neon-Rahmen.
-- **Freier Bildschirm hinter der Abschluss-Karte & touch-durchlässige Toasts:** Die Ergebnis-Karte nutzt ein kompaktes unteres Fenster, sodass du die App dahinter jederzeit weiterbedienen kannst; nach dem roten `✕` blockiert kein Toast mehr.
-- **Repariertes Folge-Prompt-Feld:** Feste Mindesthöhe (`38px`) für jederzeit voll lesbare Folge-Anfragen.
+- **Universeller Geräte- & App-Scanner (`DeviceProfile.kt`):** Indexiert alle installierten Apps lokal (ohne 2800-Zeichen-Limit), erkennt automatisch Vanced/ReVanced/RVX-Medien-Apps sowie Hersteller-Standard-Apps (Samsung, Pixel u. a.) und löst App-Namen lokal auf.
+- **Nativer Android-Tool-Katalog (`AndroidTools.kt`):** `open_app`, `send_whatsapp`, `create_calendar_event`, `play_music`, `open_youtube`, `compose_email`, `set_alarm`, `set_timer`, `navigate_maps`, `search_web` – erledigt Alltagsaufgaben direkt per System-Intent statt durch 10 Klick-Runden.
+- **Lokale Fuzzy-Kontaktsuche (`ContactResolver.kt`):** Findet Kontakte trotz Emojis/Spitznamen rein lokal auf dem Gerät (Kontakte verlassen das Handy nie) und fragt bei mehrdeutigen Treffern direkt nach.
+- **Kein lila Einfrieren mehr:** Harte Timeouts für Vision-Screenshots (4,5 s), Gesten (3 s) und Gemini-API-Aufrufe sowie garantierter `finally`-Reset.

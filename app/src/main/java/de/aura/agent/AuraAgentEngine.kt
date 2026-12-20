@@ -9,7 +9,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.net.URLEncoder
 
 class AuraAgentEngine(
     private val context: Context,
@@ -40,7 +39,6 @@ class AuraAgentEngine(
         RegexOption.IGNORE_CASE
     )
 
-    // Hardcoded detector for unclicked final completion buttons (Send, Post, Save, Play, etc.)
     private val completionButtonRe = Regex(
         "\\b(senden|send|posten|post|veröffentlichen|speichern|save|fertig|erstellen|create|abspielen|play|zufallswiedergabe|shuffle|bestätigen|confirm)\\b",
         RegexOption.IGNORE_CASE
@@ -77,26 +75,9 @@ class AuraAgentEngine(
     fun resolveConfirm(allowed: Boolean) { confirmDeferred?.complete(allowed); confirmDeferred = null }
     fun resolveContinue(wantsMore: Boolean) { continueDeferred?.complete(wantsMore); continueDeferred = null }
 
-    private fun resolveFastPath(goal: String): Pair<String, String>? {
-        val g = goal.trim()
-        val navRe = Regex("(?:navigier(?:e)?|route|weg|fahr(?:e)?|bring(?:e)?\\s+mich)\\s+(?:mich\\s+)?(?:zu|nach|zum|zur|dorthin|da\\s*hin)\\s*(.*)", RegexOption.IGNORE_CASE)
-        navRe.find(g)?.let { m ->
-            var dest = m.groupValues[1].trim().trimEnd('.', '!', '?')
-            if (dest.isBlank() || Regex("^(dorthin|da\\s*hin|hin)$", RegexOption.IGNORE_CASE).matches(dest)) {
-                dest = AuraStorage.getSessionMemory(context).lastOrNull()?.entities?.firstOrNull().orEmpty()
-            }
-            if (dest.length > 1) {
-                return Pair("https://www.google.com/maps/dir/?api=1&destination=${URLEncoder.encode(dest, "UTF-8")}", "Öffne Google Maps Route nach „$dest“.")
-            }
-        }
-        return null
-    }
-
     private fun shouldPlacePillAtTop(snapshot: ScreenSnapshot): Boolean {
         if (snapshot.keyboardOpen) return true
-        // If there is an active editable input in the bottom 40% of the screen, move pill to top!
-        val bottomInputs = snapshot.elements.count { it.editable && it.centerYNorm > 0.60 }
-        return bottomInputs > 0
+        return snapshot.elements.any { it.editable && it.centerYNorm > 0.60 }
     }
 
     private suspend fun runLoop(rawGoal: String, cfg: AuraConfig, prevCtx: PreviousRunContext?) {
@@ -121,23 +102,11 @@ class AuraAgentEngine(
         var lastActionSig = ""
         var stuckStreak = 0
         var prevSnapshot: ScreenSnapshot? = null
-        var needAppList = true
         var lastApiCallTs = 0L
         var lastThought = ""
+        var finishedCleanly = false
 
         try {
-            if (prevCtx == null) {
-                resolveFastPath(rawGoal)?.let { (url, reason) ->
-                    val a11y = AuraAccessibilityService.instance
-                    if (a11y != null && a11y.openUrlFastPath(url)) {
-                        history.add("FAST_PATH -> $url")
-                        lastThought = reason
-                        uiCallback.onHudUpdate(true, 1, reason, "acting", false)
-                        delay(1400)
-                    }
-                }
-            }
-
             while (true) {
                 round++
 
@@ -152,6 +121,7 @@ class AuraAgentEngine(
                     uiCallback.onAskContinue(promptMsg)
                     val more = def.await()
                     if (!more) {
+                        finishedCleanly = true
                         uiCallback.onHudUpdate(false, 0, "", "idle", false)
                         uiCallback.onToast("Pausiert.", "info")
                         return
@@ -162,7 +132,7 @@ class AuraAgentEngine(
                 }
 
                 val elapsed = System.currentTimeMillis() - lastApiCallTs
-                if (lastApiCallTs > 0 && elapsed < 1100L) delay(1100L - elapsed)
+                if (lastApiCallTs > 0 && elapsed < 900L) delay(900L - elapsed)
 
                 val a11y = AuraAccessibilityService.instance
                     ?: throw RuntimeException("Bedienungshilfe wurde getrennt.")
@@ -191,12 +161,11 @@ class AuraAgentEngine(
 
                 val response = GeminiClient.requestNextStep(
                     ctx = context, cfg = cfg, goal = effectiveGoal, round = round,
-                    includeAppList = needAppList, snapshot = snapshot,
-                    prevSnapshot = prevSnapshot, plan = plan, successCriteria = successCriteria,
+                    snapshot = snapshot, prevSnapshot = prevSnapshot,
+                    plan = plan, successCriteria = successCriteria,
                     notes = notes, history = history, phase = phase
                 ) { status -> uiCallback.onHudUpdate(true, round, status, "thinking", preferTop) }
 
-                needAppList = false
                 prevSnapshot = snapshot
                 if (plan.isEmpty() && response.plan.isNotEmpty()) plan.addAll(response.plan.take(6))
                 if (successCriteria.isEmpty() && response.successCriteria.isNotEmpty()) {
@@ -210,8 +179,6 @@ class AuraAgentEngine(
                 if (response.done) {
                     val isDirectAnswer = (round == 1 && prevCtx == null && history.isEmpty() && response.actions.isEmpty())
                     if (!isDirectAnswer && completionGuardRejects < 2) {
-                        // HARDCODED KOTLIN LAST-STEP GUARD:
-                        // Scan live screen for unclicked Save / Send / Post / Play buttons or unsent typed text!
                         val freshSnap = a11y.captureScreenSnapshot(null, round)
                         val openCompletionBtns = freshSnap.elements.filter {
                             !it.blocked && completionButtonRe.containsMatchIn(it.label)
@@ -222,9 +189,7 @@ class AuraAgentEngine(
                             val btnList = openCompletionBtns.take(4).joinToString(", ") { "[#${it.id} \"${it.label}\"]" }
                             val guardReason = buildString {
                                 append("HARTER SYSTEM-CHECK (done:true vorerst abgelehnt): ")
-                                if (lastActionWasUnsentType) {
-                                    append("Deine letzte Aktion war 'type' ohne Abschicken! ")
-                                }
+                                if (lastActionWasUnsentType) append("Deine letzte Aktion war 'type' ohne Abschicken! ")
                                 if (btnList.isNotBlank()) {
                                     append("Auf dem Bildschirm sind noch offene Abschluss-Buttons sichtbar: $btnList. ")
                                     append("Tippe JETZT den passenden Button (z.B. Posten/Senden/Speichern/Abspielen) an, falls der letzte Schritt noch fehlt! ")
@@ -242,19 +207,21 @@ class AuraAgentEngine(
                     val msg = response.summary.ifBlank { "Auftrag erledigt." }
                     lastRunContext = PreviousRunContext(rawGoal, msg, notes.toList())
                     AuraStorage.saveSessionMemory(context, rawGoal, msg, snapshot.packageName, response.entities)
+                    finishedCleanly = true
                     uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onResult(msg, cfg.ttsEnabled)
                     return
                 }
 
                 if (response.fail) {
+                    finishedCleanly = true
                     uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onToast(response.summary.ifBlank { "Aufgabe konnte nicht abgeschlossen werden." }, "error")
                     return
                 }
 
                 val actions = response.actions.take(5)
-                val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}" }
+                val sig = actions.joinToString("|") { "${it.action}:${it.id}:${it.text}:${it.query}:${it.contact}" }
                 if (actions.isNotEmpty() && sig == lastActionSig) {
                     stuckStreak++
                     history.add("LOOP_HINWEIS: Dieselbe Aktion wurde wiederholt (Versuch $stuckStreak/3). Wähle eine andere Strategie.")
@@ -265,6 +232,7 @@ class AuraAgentEngine(
                 }
 
                 if (actions.isEmpty()) {
+                    finishedCleanly = true
                     uiCallback.onHudUpdate(false, round, "", "idle", false)
                     uiCallback.onToast("Keine ausführbare Aktion erhalten.", "error")
                     return
@@ -272,6 +240,42 @@ class AuraAgentEngine(
 
                 var anyProgress = false
                 for (act in actions) {
+                    // --- STAGE 1: NATIVE ANDROID TOOL CATALOG ---
+                    val toolRes: ToolExecutionResult? = when (act.action) {
+                        "open_app" -> AndroidTools.openApp(context, act.text.ifBlank { act.query })
+                        "send_whatsapp" -> AndroidTools.sendWhatsApp(context, act.contact, act.text)
+                        "create_calendar_event" -> AndroidTools.createCalendarEvent(
+                            context, act.title.ifBlank { act.text }, act.date, act.time, act.durationMin, act.location, act.allDay
+                        )
+                        "play_music" -> AndroidTools.playMusic(context, act.query.ifBlank { act.text })
+                        "open_youtube" -> AndroidTools.openYouTube(context, act.query.ifBlank { act.text })
+                        "compose_email" -> AndroidTools.composeEmail(context, act.to.ifBlank { act.contact }, act.subject, act.body.ifBlank { act.text })
+                        "set_alarm" -> AndroidTools.setAlarm(context, act.hour, act.minute, act.text.ifBlank { act.title })
+                        "set_timer" -> AndroidTools.setTimer(context, act.seconds, act.text.ifBlank { act.title })
+                        "navigate_maps" -> AndroidTools.navigateMaps(context, act.destination.ifBlank { act.query }.ifBlank { act.text })
+                        "search_web" -> AndroidTools.searchWeb(context, act.query.ifBlank { act.text })
+                        else -> null
+                    }
+
+                    if (toolRes != null) {
+                        history.add(toolRes.log)
+                        if (toolRes.askUserDirectly != null) {
+                            lastRunContext = PreviousRunContext(rawGoal, toolRes.askUserDirectly, notes.toList())
+                            finishedCleanly = true
+                            uiCallback.onHudUpdate(false, round, "", "idle", false)
+                            uiCallback.onResult(toolRes.askUserDirectly, cfg.ttsEnabled)
+                            return
+                        }
+                        if (toolRes.success) {
+                            anyProgress = true
+                            lastActionWasUnsentType = false
+                            forceVisionNext = true
+                        }
+                        delay(toolRes.delayAfterMs)
+                        continue
+                    }
+
+                    // --- STAGE 3: VISUAL ACCESSIBILITY FALLBACK ---
                     when (act.action) {
                         "tap" -> {
                             val id = act.id ?: continue
@@ -330,15 +334,9 @@ class AuraAgentEngine(
                         "back" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); anyProgress = true; history.add("back") }
                         "home" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); anyProgress = true; history.add("home") }
                         "recents" -> { a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS); anyProgress = true; history.add("recents") }
-                        "open_app" -> {
-                            val ok = a11y.openAppByName(act.text)
-                            if (ok) { anyProgress = true; lastActionWasUnsentType = false } else needAppList = true
-                            history.add("open_app \"${act.text}\" -> ${if (ok) "ok" else "nicht gefunden"}")
-                            delay(1000)
-                        }
                         "wait" -> { delay(1200); history.add("wait") }
                     }
-                    delay(350)
+                    delay(320)
                 }
 
                 if (anyProgress) {
@@ -347,12 +345,18 @@ class AuraAgentEngine(
                     stuckStreak++
                     forceVisionNext = true
                 }
-                delay(280)
+                delay(240)
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) return
+            finishedCleanly = true
             uiCallback.onHudUpdate(false, round, "", "idle", false)
             uiCallback.onToast(e.message ?: "Fehler im Agent-Loop.", "error")
+        } finally {
+            // Absolute guarantee: never leave the purple Thinking overlay stuck on screen!
+            if (!finishedCleanly) {
+                uiCallback.onHudUpdate(false, round, "", "idle", false)
+            }
         }
     }
 }

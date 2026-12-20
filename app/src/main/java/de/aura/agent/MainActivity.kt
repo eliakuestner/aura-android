@@ -27,7 +27,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AuraStorage.getInstalledApps(this)
+        DeviceProfile.loadProfile(this)
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -48,12 +48,20 @@ class MainActivity : AppCompatActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.RECORD_AUDIO)
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.READ_CONTACTS)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (needed.isNotEmpty()) ActivityCompat.requestPermissions(this, needed.toTypedArray(), 101)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        webView.evaluateJavascript("window.onAppResume && window.onAppResume();", null)
     }
 
     private fun colorHex(resId: Int): String = String.format("#%06X", ContextCompat.getColor(this, resId) and 0xFFFFFF)
@@ -77,18 +85,20 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface fun getConfigJson(): String = AuraStorage.configToJson(AuraStorage.loadConfig(this@MainActivity))
         @JavascriptInterface fun saveConfigJson(json: String) = AuraStorage.saveConfig(this@MainActivity, AuraStorage.configFromJson(json))
-        @JavascriptInterface fun rescanApps(): Int = AuraStorage.scanAndCacheInstalledApps(this@MainActivity).size
+        @JavascriptInterface fun rescanApps(): Int = DeviceProfile.scanDevice(this@MainActivity).apps.size
 
         @JavascriptInterface
         fun getStatusJson(): String {
             val counts = AuraStorage.getQuotaCounts(this@MainActivity)
             val mem = AuraStorage.getSessionMemory(this@MainActivity)
-            val appsCount = AuraStorage.getInstalledApps(this@MainActivity).size
+            val profile = DeviceProfile.loadProfile(this@MainActivity)
             return JSONObject().apply {
                 put("hasOverlay", Settings.canDrawOverlays(this@MainActivity))
                 put("hasAccessibility", AuraAccessibilityService.instance != null)
+                put("hasContacts", ContactResolver.hasContactsPermission(this@MainActivity))
                 put("overlayRunning", AuraOverlayService.isRunning)
-                put("installedAppsCount", appsCount)
+                put("installedAppsCount", profile.apps.size)
+                put("deviceSummary", DeviceProfile.getUiSummary(this@MainActivity))
                 put("flash35Count", counts["gemini-3.5-flash-lite"] ?: 0)
                 put("flash31Count", counts["gemini-3.1-flash-lite"] ?: 0)
                 put("hydrogenCount", counts["gemini-4-hydrogen"] ?: 0)
@@ -101,6 +111,9 @@ class MainActivity : AppCompatActivity() {
         }
         @JavascriptInterface fun requestAccessibilityPermission() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        @JavascriptInterface fun requestContactsPermission() {
+            ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.READ_CONTACTS), 102)
         }
         @JavascriptInterface fun toggleOverlay() {
             if (AuraOverlayService.isRunning) {

@@ -3,18 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>AURA HUD v1.2</title>
+  <title>AURA HUD v1.2.1</title>
   <style>
     :root {
-      --md-surface: #1A1E28;
-      --md-surface-high: #252B38;
+      --md-surface: #1B1F27;
+      --md-surface-high: #272D39;
       --md-primary: #A8C7FA;
       --md-on-primary: #062E6F;
-      --md-secondary-container: #2E3543;
-      --md-on-secondary-container: #D8E2F3;
+      --md-secondary-container: #333B4B;
+      --md-on-secondary-container: #DCE4F5;
       --md-text: #E6E8F0;
-      --md-text-muted: #9BA3B4;
-      --md-outline: rgba(255, 255, 255, 0.12);
+      --md-text-muted: #A0A8B8;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -27,133 +26,151 @@
     .hud-root {
       position: fixed; inset: 0;
       display: flex; flex-direction: column; align-items: center;
-      padding: 0 14px;
+      padding: 0 16px;
       pointer-events: none;
     }
     body.mode-top .hud-root { justify-content: flex-start; padding-top: 56px; }
-    body.mode-bottom .hud-root { justify-content: flex-end; padding-bottom: 46px; }
+    body.mode-bottom .hud-root { justify-content: flex-end; padding-bottom: 52px; }
 
     @keyframes dropIn {
       from { opacity: 0; transform: translateY(-10px) scale(0.97); }
       to   { opacity: 1; transform: translateY(0) scale(1); }
     }
     @keyframes riseIn {
-      from { opacity: 0; transform: translateY(12px) scale(0.97); }
+      from { opacity: 0; transform: translateY(14px) scale(0.97); }
       to   { opacity: 1; transform: translateY(0) scale(1); }
     }
 
-    /* Material You Prompt Pill (Top) */
+    /* Material 3 Expressive Prompt Pill (Top) */
     .prompt-wrap {
-      display: none; width: min(410px, 94vw); pointer-events: auto;
-      animation: dropIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      display: none; width: min(416px, 100%); pointer-events: auto;
+      animation: dropIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .prompt-wrap.open { display: block; }
     .prompt-pill {
-      display: flex; align-items: flex-end; gap: 8px;
-      padding: 8px 8px 8px 18px; border-radius: 28px;
+      display: flex; align-items: center; gap: 8px;
+      min-height: 58px;
+      padding: 7px 7px 7px 22px;
+      border-radius: 29px;
       background: var(--md-surface);
-      border: 1px solid var(--md-outline);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
-      transition: border-color 0.2s ease;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+      transition: box-shadow 0.2s ease;
     }
-    body.state-listening .prompt-pill { border-color: rgba(52, 211, 153, 0.72); }
+    body.state-listening .prompt-pill {
+      box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.72), 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
 
     .prompt-input {
       flex: 1; background: transparent; border: none; outline: none; color: var(--md-text);
-      font-size: 15px; line-height: 1.4; font-family: inherit;
-      padding: 7px 0; min-height: 36px; min-width: 0; resize: none;
-      max-height: 120px; overflow-y: auto;
+      font-size: 15.5px; line-height: 22px; font-family: inherit;
+      padding: 10px 0; min-height: 42px; height: 42px; min-width: 0; resize: none;
+      max-height: 120px; overflow-y: hidden;
     }
-    .prompt-input::placeholder { color: var(--md-text-muted); }
+    .prompt-input::placeholder { color: var(--md-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-    .prompt-mic, .prompt-send {
-      width: 38px; height: 38px; border-radius: 50%; border: none;
+    .m3-icon-btn {
+      width: 44px; height: 44px; border-radius: 50%; border: none;
       display: grid; place-items: center; flex-shrink: 0; padding: 0;
+      transition: transform 0.14s ease, border-radius 0.16s ease;
     }
-    .prompt-mic { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
-    .prompt-mic.listening {
+    .m3-icon-btn:active { transform: scale(0.93); border-radius: 14px; }
+    .m3-icon-btn.tonal { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+    .m3-icon-btn.primary { background: var(--md-primary); color: var(--md-on-primary); }
+    .m3-icon-btn.surface { background: var(--md-surface-high); color: var(--md-text); }
+    .m3-icon-btn.listening {
       background: #10B981; color: #FFFFFF;
       animation: micPulse 1.1s ease-in-out infinite;
     }
     @keyframes micPulse {
-      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
-      50% { transform: scale(1.06); box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.48); }
+      50% { transform: scale(1.05); box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
     }
-    .prompt-send { background: var(--md-primary); color: var(--md-on-primary); }
-    .prompt-send svg { width: 15px; height: 15px; transform: translate(1px, -1px) rotate(45deg); }
-    .prompt-mic svg { width: 16px; height: 16px; }
+    .m3-icon-btn svg { width: 19px; height: 19px; display: block; }
+    .m3-icon-btn.send svg { width: 17px; height: 17px; transform: translate(1px, -1px) rotate(45deg); }
 
-    /* Material You Confirm / Continue Pills */
+    /* Material 3 Confirm / Continue Card */
     .confirm-pill, .continue-pill {
-      display: none; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; border-radius: 28px;
-      background: var(--md-surface); border: 1px solid var(--md-outline); color: var(--md-text);
-      font-size: 13.5px; box-shadow: 0 16px 38px rgba(0, 0, 0, 0.5); pointer-events: auto;
-      animation: riseIn 0.2s ease; max-width: min(410px, 94vw);
+      display: none; flex-direction: column; gap: 14px;
+      width: min(416px, 100%);
+      padding: 18px 20px; border-radius: 28px;
+      background: var(--md-surface); color: var(--md-text);
+      font-size: 14.5px; line-height: 1.45;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48); pointer-events: auto;
+      animation: riseIn 0.2s ease;
     }
     .confirm-pill.visible, .continue-pill.visible { display: flex; }
-    .confirm-btn { padding: 8px 15px; border-radius: 999px; border: none; font-size: 13px; font-weight: 600; flex-shrink: 0; }
+    .confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
+    .confirm-btn {
+      height: 44px; padding: 0 20px; border-radius: 999px; border: none;
+      font-size: 14px; font-weight: 600; font-family: inherit;
+      transition: transform 0.14s ease;
+    }
+    .confirm-btn:active { transform: scale(0.96); }
     .confirm-allow { background: var(--md-primary); color: var(--md-on-primary); }
     .confirm-deny { background: var(--md-surface-high); color: var(--md-text); }
 
-    /* Material You Result Card + Fixed Follow-Up Input */
+    /* Material 3 Result Card */
     .result-card {
-      display: none; flex-direction: column; gap: 12px; width: min(410px, 94vw);
-      padding: 16px 16px 14px; border-radius: 28px;
-      background: var(--md-surface);
-      border: 1px solid var(--md-outline); color: var(--md-text);
-      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
-      pointer-events: auto; animation: riseIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      display: none; flex-direction: column; gap: 16px;
+      width: min(416px, 100%);
+      padding: 18px 18px 16px; border-radius: 28px;
+      background: var(--md-surface); color: var(--md-text);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+      pointer-events: auto;
+      animation: riseIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .result-card.visible { display: flex; }
+
     .result-head {
       display: flex; align-items: center; justify-content: space-between;
-      padding-bottom: 10px; border-bottom: 1px solid var(--md-outline);
+      padding: 0 2px;
     }
-    .result-title-wrap { display: flex; align-items: center; gap: 8px; }
-    .result-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--md-primary); }
-    .result-title { font-size: 14px; font-weight: 600; color: var(--md-text); }
+    .result-title-wrap { display: flex; align-items: center; gap: 10px; }
+    .result-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--md-primary); }
+    .result-title { font-size: 15px; font-weight: 600; letter-spacing: 0.01em; color: var(--md-text); }
     .result-actions { display: flex; gap: 8px; }
-    .result-icon-btn {
-      width: 34px; height: 34px; border-radius: 50%; border: none;
-      background: var(--md-surface-high); color: var(--md-text);
-      display: grid; place-items: center; padding: 0;
-    }
-    .result-icon-btn svg { width: 15px; height: 15px; display: block; }
+    .result-actions .m3-icon-btn { width: 42px; height: 42px; }
+    .result-actions .m3-icon-btn svg { width: 18px; height: 18px; }
+
     .result-body {
-      font-size: 14.5px; line-height: 1.55; color: var(--md-text);
-      white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 170px;
+      font-size: 15px; line-height: 1.55; color: var(--md-text);
+      padding: 0 4px;
+      white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 185px;
     }
 
-    /* Fixed Follow-Up Input Bar (always full height, never clipped!) */
+    /* Material 3 Follow-Up Input Bar (clean single-line placeholder, generous 42px buttons) */
     .followup-bar {
-      display: flex; align-items: flex-end; gap: 8px;
-      padding: 6px 6px 6px 16px; border-radius: 24px;
+      display: flex; align-items: center; gap: 8px;
+      min-height: 54px;
+      padding: 6px 6px 6px 18px;
+      border-radius: 27px;
       background: var(--md-surface-high);
-      border: 1px solid var(--md-outline);
     }
     .followup-input {
       flex: 1; background: transparent; border: none; outline: none; color: var(--md-text);
-      font-size: 14.5px; line-height: 1.4; font-family: inherit;
-      padding: 8px 0; min-height: 38px; height: 38px; min-width: 0; resize: none;
-      max-height: 88px; overflow-y: auto;
+      font-size: 15px; line-height: 22px; font-family: inherit;
+      padding: 10px 0; min-height: 42px; height: 42px; min-width: 0; resize: none;
+      max-height: 92px; overflow-y: hidden;
     }
-    .followup-input::placeholder { color: var(--md-text-muted); }
-    .followup-bar .prompt-mic, .followup-bar .prompt-send { width: 36px; height: 36px; }
+    .followup-input::placeholder { color: var(--md-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .followup-bar .m3-icon-btn { width: 42px; height: 42px; }
+    .followup-bar .m3-icon-btn svg { width: 18px; height: 18px; }
+    .followup-bar .m3-icon-btn.send svg { width: 16px; height: 16px; }
   </style>
 </head>
 <body class="mode-top">
   <div class="hud-root">
     <div id="promptWrap" class="prompt-wrap">
       <div class="prompt-pill">
-        <textarea id="promptInput" class="prompt-input" rows="1" placeholder="Sprich los oder tippe…"></textarea>
-        <button id="micBtn" class="prompt-mic" type="button" aria-label="Mikrofon">
+        <textarea id="promptInput" class="prompt-input" rows="1" placeholder="Frag AURA…"></textarea>
+        <button id="micBtn" class="m3-icon-btn tonal" type="button" aria-label="Mikrofon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="2" width="6" height="12" rx="3"></rect>
             <path d="M5 10a7 7 0 0 0 14 0"></path>
             <line x1="12" y1="17" x2="12" y2="21"></line>
           </svg>
         </button>
-        <button id="sendBtn" class="prompt-send" type="button" aria-label="Senden">
+        <button id="sendBtn" class="m3-icon-btn primary send" type="button" aria-label="Senden">
           <svg viewBox="0 0 24 24" fill="none">
             <path d="M12 4.2L19.2 19.2L12 16.1L4.8 19.2L12 4.2Z" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path>
           </svg>
@@ -163,27 +180,31 @@
 
     <div id="confirmPill" class="confirm-pill">
       <span id="confirmText">Aktion bestätigen?</span>
-      <button id="confirmAllow" class="confirm-btn confirm-allow" type="button">Ausführen</button>
-      <button id="confirmDeny" class="confirm-btn confirm-deny" type="button">Abbrechen</button>
+      <div class="confirm-actions">
+        <button id="confirmDeny" class="confirm-btn confirm-deny" type="button">Abbrechen</button>
+        <button id="confirmAllow" class="confirm-btn confirm-allow" type="button">Ausführen</button>
+      </div>
     </div>
 
     <div id="continuePill" class="continue-pill">
       <span id="continueText">Ich komme nicht weiter – weitermachen?</span>
-      <button id="continueYes" class="confirm-btn confirm-allow" type="button">Weiter</button>
-      <button id="continueNo" class="confirm-btn confirm-deny" type="button">Stopp</button>
+      <div class="confirm-actions">
+        <button id="continueNo" class="confirm-btn confirm-deny" type="button">Stopp</button>
+        <button id="continueYes" class="confirm-btn confirm-allow" type="button">Weiter</button>
+      </div>
     </div>
 
     <div id="resultCard" class="result-card">
       <div class="result-head">
         <div class="result-title-wrap"><span class="result-dot"></span><span class="result-title">AURA</span></div>
         <div class="result-actions">
-          <button id="copyBtn" class="result-icon-btn" type="button" title="Kopieren">
+          <button id="copyBtn" class="m3-icon-btn surface" type="button" title="Kopieren">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="9" y="9" width="13" height="13" rx="2.5"></rect>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
             </svg>
           </button>
-          <button id="closeBtn" class="result-icon-btn" type="button" title="Schließen">
+          <button id="closeBtn" class="m3-icon-btn surface" type="button" title="Schließen">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
               <path d="M18 6L6 18M6 6l12 12"></path>
             </svg>
@@ -192,15 +213,15 @@
       </div>
       <div id="resultBody" class="result-body"></div>
       <div class="followup-bar">
-        <textarea id="followupInput" class="followup-input" rows="1" placeholder="Nachfragen oder weitermachen…"></textarea>
-        <button id="followupMicBtn" class="prompt-mic" type="button" aria-label="Folgefrage sprechen">
+        <textarea id="followupInput" class="followup-input" rows="1" placeholder="Nachfragen…"></textarea>
+        <button id="followupMicBtn" class="m3-icon-btn tonal" type="button" aria-label="Folgefrage sprechen">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="2" width="6" height="12" rx="3"></rect>
             <path d="M5 10a7 7 0 0 0 14 0"></path>
             <line x1="12" y1="17" x2="12" y2="21"></line>
           </svg>
         </button>
-        <button id="followupSendBtn" class="prompt-send" type="button" aria-label="Absenden">
+        <button id="followupSendBtn" class="m3-icon-btn primary send" type="button" aria-label="Absenden">
           <svg viewBox="0 0 24 24" fill="none">
             <path d="M12 4.2L19.2 19.2L12 16.1L4.8 19.2L12 4.2Z" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path>
           </svg>
@@ -240,10 +261,17 @@
       } catch (_) {}
     }
 
-    function autoGrow(el, minH = 38, maxH = 120) {
+    function autoGrow(el, minH = 42, maxH = 120) {
+      if (!el.value) {
+        el.style.height = minH + "px";
+        el.style.overflowY = "hidden";
+        return;
+      }
       el.style.height = minH + "px";
       const sh = el.scrollHeight;
-      if (sh > minH) el.style.height = Math.min(sh, maxH) + "px";
+      const nextH = Math.max(minH, Math.min(sh, maxH));
+      el.style.height = nextH + "px";
+      el.style.overflowY = sh > maxH ? "auto" : "hidden";
     }
 
     function setVisualState(state) {
@@ -251,7 +279,6 @@
       if (state && state !== "idle") document.body.classList.add(`state-${state}`);
     }
 
-    // Compact Window Modes so the app behind the Result Card stays 100% usable!
     function syncWindowMode() {
       const resultOpen = resultCard.classList.contains("visible");
       const confirmOpen = confirmPill.classList.contains("visible") || continuePill.classList.contains("visible");
@@ -279,7 +306,7 @@
       resultCard.classList.remove("visible");
       promptWrap.classList.add("open");
       promptInput.value = "";
-      autoGrow(promptInput, 36, 120);
+      autoGrow(promptInput, 42, 120);
       syncWindowMode();
       window.AuraBridge?.startVoiceInput();
     }
@@ -297,7 +324,7 @@
       const goal = promptInput.value.trim();
       if (!goal) return;
       promptInput.value = "";
-      autoGrow(promptInput, 36, 120);
+      autoGrow(promptInput, 42, 120);
       closePrompt();
       window.AuraBridge?.startAgent(goal);
     }
@@ -306,7 +333,7 @@
       const text = followupInput.value.trim();
       if (!text) return;
       followupInput.value = "";
-      autoGrow(followupInput, 38, 88);
+      autoGrow(followupInput, 42, 92);
       followupInput.blur();
       resultCard.classList.remove("visible");
       if (listening) window.AuraBridge?.stopVoiceInput();
@@ -315,7 +342,7 @@
     }
 
     promptInput.addEventListener("focus", () => { if (listening && voiceTarget === "main") window.AuraBridge?.stopVoiceInput(); });
-    promptInput.addEventListener("input", () => autoGrow(promptInput, 36, 120));
+    promptInput.addEventListener("input", () => autoGrow(promptInput, 42, 120));
     promptInput.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitPrompt(); }
     });
@@ -326,7 +353,7 @@
     sendBtn.addEventListener("click", submitPrompt);
 
     followupInput.addEventListener("focus", () => { if (listening && voiceTarget === "followup") window.AuraBridge?.stopVoiceInput(); });
-    followupInput.addEventListener("input", () => autoGrow(followupInput, 38, 88));
+    followupInput.addEventListener("input", () => autoGrow(followupInput, 42, 92));
     followupInput.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey) { e.preventDefault(); submitFollowUp(); }
     });
@@ -369,7 +396,7 @@
         lastResult = String(text || "");
         resultBody.textContent = lastResult;
         followupInput.value = "";
-        followupInput.style.height = "38px";
+        autoGrow(followupInput, 42, 92);
         resultCard.classList.add("visible");
         syncWindowMode();
       },
@@ -387,15 +414,15 @@
           else followupInput.placeholder = "Ich höre zu…";
         } else {
           if (!running) setVisualState("idle");
-          promptInput.placeholder = "Sprich los oder tippe…";
-          followupInput.placeholder = "Nachfragen oder weitermachen…";
+          promptInput.placeholder = "Frag AURA…";
+          followupInput.placeholder = "Nachfragen…";
         }
       },
       setVoicePartial(text) {
         if (!text) return;
         const target = voiceTarget === "followup" ? followupInput : promptInput;
         target.value = text;
-        autoGrow(target, voiceTarget === "followup" ? 38 : 36, voiceTarget === "followup" ? 88 : 120);
+        autoGrow(target, 42, voiceTarget === "followup" ? 92 : 120);
       },
       setVoiceResult(text) {
         listening = false;
@@ -404,11 +431,11 @@
         if (text && text.trim()) {
           if (voiceTarget === "followup") {
             followupInput.value = text.trim();
-            autoGrow(followupInput, 38, 88);
+            autoGrow(followupInput, 42, 92);
             setTimeout(submitFollowUp, 180);
           } else {
             promptInput.value = text.trim();
-            autoGrow(promptInput, 36, 120);
+            autoGrow(promptInput, 42, 120);
             setTimeout(submitPrompt, 180);
           }
         } else if (!running) {

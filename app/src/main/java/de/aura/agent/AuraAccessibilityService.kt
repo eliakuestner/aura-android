@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
@@ -138,14 +139,15 @@ class AuraAccessibilityService : AccessibilityService() {
 
     suspend fun takeVisionScreenshotBase64(): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return suspendCancellableCoroutine { cont ->
+        return withTimeoutOrNull(4500L) {
+            suspendCancellableCoroutine { cont ->
             try {
                 takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         try {
                             val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
                             screenshot.hardwareBuffer.close()
-                            if (hwBitmap == null) { cont.resume(null); return }
+                            if (hwBitmap == null) { if (cont.isActive) cont.resume(null); return }
                             val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                             hwBitmap.recycle()
                             val targetW = 480
@@ -155,12 +157,13 @@ class AuraAccessibilityService : AccessibilityService() {
                             val baos = ByteArrayOutputStream()
                             scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
                             scaled.recycle()
-                            cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
+                            if (cont.isActive) cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
                         } catch (_: Exception) { cont.resume(null) }
                     }
-                    override fun onFailure(errorCode: Int) { cont.resume(null) }
+                    override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
                 })
-            } catch (_: Exception) { cont.resume(null) }
+            } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
+            }
         }
     }
 
@@ -278,24 +281,24 @@ class AuraAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean = suspendCancellableCoroutine { cont ->
+    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean = withTimeoutOrNull(3000L) { suspendCancellableCoroutine { cont ->
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
         val ok = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
-            override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }
+            override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+            override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
         }, null)
-        if (!ok) cont.resume(false)
-    }
+        if (!ok && cont.isActive) cont.resume(false)
+    } } ?: false
 
     private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
-        suspendCancellableCoroutine { cont ->
+        withTimeoutOrNull(3000L) { suspendCancellableCoroutine { cont ->
             val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
             val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs)).build()
             val ok = dispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) { cont.resume(true) }
-                override fun onCancelled(gestureDescription: GestureDescription?) { cont.resume(false) }
+                override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
             }, null)
-            if (!ok) cont.resume(false)
-        }
+            if (!ok && cont.isActive) cont.resume(false)
+        } } ?: false
 }
