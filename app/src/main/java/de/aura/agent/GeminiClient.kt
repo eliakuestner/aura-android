@@ -371,8 +371,7 @@ $elemText
                                     if (t.isBlank()) continue
                                     if (fallbackAnyText.isBlank()) fallbackAnyText = t
                                     if (!p.optBoolean("thought", false)) {
-                                        if (nonThoughtSb.isNotEmpty()) nonThoughtSb.append("
-")
+                                        if (nonThoughtSb.isNotEmpty()) nonThoughtSb.append("\n")
                                         nonThoughtSb.append(t)
                                     }
                                 }
