@@ -251,12 +251,12 @@ class AuraAccessibilityService : AccessibilityService() {
                                     if (hwBitmap == null) { if (cont.isActive) cont.resume(null); return }
                                     val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                                     hwBitmap.recycle()
-                                    val targetW = 480
+                                    val targetW = 420
                                     val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
                                     val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
                                     if (scaled !== soft) soft.recycle()
                                     val baos = ByteArrayOutputStream()
-                                    scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
+                                    scaled.compress(Bitmap.CompressFormat.JPEG, 58, baos)
                                     scaled.recycle()
                                     if (cont.isActive) cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
                                 } catch (_: Exception) { if (cont.isActive) cont.resume(null) }

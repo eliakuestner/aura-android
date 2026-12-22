@@ -332,9 +332,9 @@ class AuraAgentEngine(
                     snapshot = snapshot, prevSnapshot = prevSnapshot,
                     plan = plan, successCriteria = successCriteria,
                     notes = notes, history = history, phase = phase
-                ) { status ->
-                    AuraDebugLogger.log(context, "API", status)
-                    uiCallback.onHudUpdate(true, round, status, "thinking", preferTop)
+                ) { debugStatus, uiStatus ->
+                    AuraDebugLogger.log(context, "API", debugStatus)
+                    uiCallback.onHudUpdate(true, round, uiStatus, "thinking", preferTop)
                 }
 
                 // PAUSE GATE #2: Directly after Gemini response (if paused during thinking -> interjection triggers immediate replan!)

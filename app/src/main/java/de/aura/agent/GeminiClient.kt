@@ -64,11 +64,16 @@ data class AgentPlanResponse(
 object GeminiClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private fun client(timeoutSec: Long): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
+    // Shared OkHttpClient reuses HTTP/2 connections cleanly across rounds (faster & avoids socket leaks)
+    private val baseClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private fun client(timeoutSec: Long): OkHttpClient = baseClient.newBuilder()
         .readTimeout(timeoutSec, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(timeoutSec + 6, TimeUnit.SECONDS)
+        .callTimeout(timeoutSec + 3, TimeUnit.SECONDS)
         .build()
 
     private val SYSTEM_INSTRUCTION = """
@@ -109,6 +114,8 @@ Dein Handy löst Apps (inkl. Vanced/ReVanced/RVX) und Kontakte (inkl. Emojis/Spi
 - VERGLEICHS-REGEL: Bei Preis- oder Produktvergleichen ("günstigste", "beste", "vergleiche") prüfe mehrere Angebote/Treffer (mindestens 2–3), speichere Zwischenstände in "save_note" und brich nicht nach dem ersten Treffer ab!
 - KEIN DOPPELTES AUSFÜLLEN: Prüfe im VERLAUF die bereits eingetragenen Feldwerte, bevor du Felder nochmal beschreibst.
 - MEDIEN-STATUS: Beachte "MEDIEN: SPIELT GERADE" vs. "MEDIEN: PAUSIERT", bevor du Play/Pause antippst.
+- KALENDER-CHECK: Prüfe im Kalender immer zuerst den angezeigten Monat UND das Jahr oben links, bevor du Termine vorliest – stimmen sie nicht mit ZEITPUNKT überein, stelle erst auf den aktuellen Monat/Jahr um!
+- ERST LESEN, DANN FERTIG: Setze "done": true bei Lese- oder Recherche-Aufgaben (z.B. Wetter, Termine, Preise) erst, wenn du die konkreten Daten wirklich abgelesen und in "summary" genannt hast – nicht schon beim Tippen auf "Details"!
 - Wenn nach einem Tool noch ein "Speichern"-, "Senden"-, "Posten"- oder "Abspielen"-Button sichtbar ist, tippe ihn zwingend an, BEVOR du "done": true setzt!
 - Tippe NIEMALS auf Elemente mit {BLOCKED}.
 
@@ -209,7 +216,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON (kein Fließtext außerhalb des JSON
         notes: List<String>,
         history: List<String>,
         phase: String,
-        onStatus: (String) -> Unit
+        onStatus: (debugMsg: String, uiMsg: String) -> Unit
     ): AgentPlanResponse = withContext(Dispatchers.IO) {
         val nowStr = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale.GERMAN).format(Date())
         val deviceSummary = if (round == 1) "\n${DeviceProfile.buildCompactPromptSummary(ctx)}\n" else ""
@@ -274,7 +281,7 @@ $elemText
             try {
                 AuraStorage.recordModelCall(activeModel)
                 val isInteractions = activeModel.startsWith("gemini-4", ignoreCase = true)
-                val timeoutSec = if (isInteractions) 26L else 18L
+                val timeoutSec = if (isInteractions) 16L else 10L
 
                 val req = if (isInteractions) {
                     val body = JSONObject().apply {
@@ -301,7 +308,7 @@ $elemText
                 }
 
                 // Hard coroutine timeout guarantees we never freeze
-                val parsed = withTimeout((timeoutSec + 8) * 1000L) {
+                val parsed = withTimeout((timeoutSec + 4) * 1000L) {
                     client(timeoutSec).newCall(req).execute().use { res ->
                         val raw = res.body?.string().orEmpty()
                         if (!res.isSuccessful) {
@@ -311,10 +318,10 @@ $elemText
                             val shortMsg = (rawApiMsg ?: "API-Fehler").replace(Regex("\\s+"), " ").trim().take(75)
 
                             val cdSec = when (res.code) {
-                                503 -> 75L
+                                503 -> 60L
                                 429 -> 90L
                                 400, 404 -> 600L
-                                else -> 60L
+                                else -> 45L
                             }
                             if (res.code in listOf(503, 429, 400, 404) || !AuraStorage.isModelCoolingDown(activeModel)) {
                                 AuraStorage.markModelCooldown(activeModel, cdSec)
@@ -326,11 +333,12 @@ $elemText
 
                             val (nextModel, isHealthy) = AuraStorage.getNextFallbackModel(ctx, activeModel, triedThisCall)
                             if (nextModel != null && attempt < maxAttempts) {
-                                val waitInfo = if (isHealthy) "0ms" else "Backoff ${minOf(2400L, 900L * attempt)}ms"
-                                onStatus("$errText -> $nextModel ($waitInfo)")
+                                val waitInfo = if (isHealthy) "0ms" else "Backoff ${minOf(1800L, 700L * attempt)}ms"
+                                val uiFriendly = if (res.code == 429) "Kontingent voll – wechsle das Modell…" else "Server ausgelastet – probiere anderes Modell…"
+                                onStatus("$errText -> $nextModel ($waitInfo)", uiFriendly)
                                 activeModel = nextModel
                                 if (!isHealthy) {
-                                    delay(minOf(2400L, 900L * attempt))
+                                    delay(minOf(1800L, 700L * attempt))
                                 }
                                 return@use null
                             }
@@ -343,14 +351,34 @@ $elemText
                             var found = data.optString("output_text", "")
                             if (found.isBlank() && outputs != null) {
                                 for (i in 0 until outputs.length()) {
-                                    val o = outputs.getJSONObject(i)
-                                    if (o.has("text")) { found = o.optString("text"); break }
+                                    val o = outputs.optJSONObject(i) ?: continue
+                                    if (o.optString("type") == "thought") continue
+                                    val t = o.optString("text", "")
+                                    if (t.isNotBlank()) { found = t; break }
                                 }
                             }
                             found
                         } else {
-                            data.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
-                                ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text", "").orEmpty()
+                            val respParts = data.optJSONArray("candidates")?.optJSONObject(0)
+                                ?.optJSONObject("content")?.optJSONArray("parts")
+                            var answerText = ""
+                            var fallbackAnyText = ""
+                            if (respParts != null) {
+                                val nonThoughtSb = StringBuilder()
+                                for (i in 0 until respParts.length()) {
+                                    val p = respParts.optJSONObject(i) ?: continue
+                                    val t = p.optString("text", "")
+                                    if (t.isBlank()) continue
+                                    if (fallbackAnyText.isBlank()) fallbackAnyText = t
+                                    if (!p.optBoolean("thought", false)) {
+                                        if (nonThoughtSb.isNotEmpty()) nonThoughtSb.append("
+")
+                                        nonThoughtSb.append(t)
+                                    }
+                                }
+                                answerText = nonThoughtSb.toString().trim()
+                            }
+                            answerText.ifBlank { fallbackAnyText }
                         }
                         if (text.isBlank()) throw RuntimeException("Leere Antwort von $activeModel erhalten.")
                         AuraStorage.clearModelCooldown(activeModel)
@@ -365,7 +393,7 @@ $elemText
                 val isTimeout = e is TimeoutCancellationException ||
                     e is SocketTimeoutException ||
                     (e.message?.contains("timeout", ignoreCase = true) == true)
-                val cdSec = if (isTimeout) 45L else 60L
+                val cdSec = if (isTimeout) 30L else 45L
                 if (isTimeout || !AuraStorage.isModelCoolingDown(activeModel)) {
                     AuraStorage.markModelCooldown(activeModel, cdSec)
                 }
@@ -373,12 +401,13 @@ $elemText
                 val (nextModel, isHealthy) = AuraStorage.getNextFallbackModel(ctx, activeModel, triedThisCall)
                 if (attempt >= maxAttempts || nextModel == null) throw e
 
-                val waitInfo = if (isHealthy) "0ms" else "Backoff ${minOf(2400L, 900L * attempt)}ms"
+                val waitInfo = if (isHealthy) "0ms" else "Backoff ${minOf(1800L, 700L * attempt)}ms"
                 val tag = if (isTimeout) "Timeout" else "Fehler"
-                onStatus("$tag ($activeModel, Cooldown ${cdSec}s: $shortMsg) -> $nextModel ($waitInfo)")
+                val uiFriendly = if (isTimeout) "Antwort dauert lang – wechsle das Modell…" else "Kurzer Fehler – probiere anderes Modell…"
+                onStatus("$tag ($activeModel, Cooldown ${cdSec}s: $shortMsg) -> $nextModel ($waitInfo)", uiFriendly)
                 activeModel = nextModel
                 if (!isHealthy) {
-                    delay(minOf(2400L, 900L * attempt))
+                    delay(minOf(1800L, 700L * attempt))
                 }
             }
         }

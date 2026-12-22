@@ -12,7 +12,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -29,11 +28,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -64,10 +65,10 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
     private lateinit var thoughtContainer: LinearLayout
     private lateinit var thoughtTextView: TextView
-    private lateinit var pauseBtn: TextView
+    private lateinit var pauseBtn: ImageView
     private lateinit var inputRow: LinearLayout
     private lateinit var overlayInput: EditText
-    private lateinit var overlayMicBtn: TextView
+    private lateinit var overlayMicBtn: ImageView
     private lateinit var thoughtParams: WindowManager.LayoutParams
 
     private lateinit var engine: AuraAgentEngine
@@ -78,6 +79,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private var voiceTarget: String = "hud" // "hud" | "overlay_input"
     private var inputMode: String = "none"    // "none" | "interject" | "ask_user"
     private var lastPreferTop: Boolean = false
+    private var effectsActive: Boolean = false
 
     // Screenshot self-hide state
     private var hiddenForCapture: Boolean = false
@@ -120,10 +122,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         val dp = resources.displayMetrics.density
 
-        // WINDOW A: Fullscreen Organic Sweep + Top-Edge Aura + 3D Morph + Edge Glow (100% unchanged!)
+        // WINDOW A: Fullscreen Organic Sweep + Top-Edge Aura + 3D Morph + Edge Glow (smoothly fades in/out)
         effectsWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
+            alpha = 0f
             visibility = View.GONE
             loadUrl("file:///android_asset/effects.html")
         }
@@ -145,7 +148,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: Compact Interactive HUD (Prompt Top OR Result Card Bottom OR Handover/Confirm Pille)
+        // WINDOW B: Compact Interactive HUD (Prompt Top OR Result Card Bottom OR Handover/Confirm Pill)
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -195,7 +198,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(cameraTriggerView, cameraTriggerParams)
 
-        // WINDOW D: Material You Thought Pill + Pause/Play + Stop + Collapsible Zwischenruf / ask_user Bar
+        // WINDOW D: Material You Thought Pill + Vector Pause/Play & Stop + Zwischenruf / ask_user Bar
         buildNativeThoughtWindow(overlayType, dp)
 
         AuraAccessibilityService.dodgeOverlayCallback = { placeAtTop ->
@@ -214,7 +217,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         mainHandler.post {
             if (hidden && !hiddenForCapture) {
                 hiddenForCapture = true
-                savedEffectsVis = effectsWebView.visibility
+                effectsWebView.animate().cancel()
+                savedEffectsVis = if (effectsActive) View.VISIBLE else View.GONE
                 savedHudVis = hudWebView.visibility
                 savedThoughtVis = thoughtContainer.visibility
                 savedCamVis = cameraTriggerView.visibility
@@ -225,6 +229,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             } else if (!hidden && hiddenForCapture) {
                 hiddenForCapture = false
                 effectsWebView.visibility = savedEffectsVis
+                effectsWebView.alpha = if (savedEffectsVis == View.VISIBLE) 1f else 0f
                 hudWebView.visibility = savedHudVis
                 thoughtContainer.visibility = savedThoughtVis
                 cameraTriggerView.visibility = savedCamVis
@@ -234,12 +239,13 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         withTimeoutOrNull(300L) { done.await() }
     }
 
-    private fun styleCircleBtn(view: TextView, bgColor: Int, fgColor: Int) {
+    private fun styleCircleIconBtn(view: ImageView, iconRes: Int, bgColor: Int, iconTint: Int) {
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(bgColor)
         }
-        view.setTextColor(fgColor)
+        view.setImageResource(iconRes)
+        view.setColorFilter(iconTint)
     }
 
     private fun buildNativeThoughtWindow(overlayType: Int, dp: Float) {
@@ -250,53 +256,54 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         val textColor = colorInt(android.R.color.system_neutral1_100, "#E6E8F0")
         val mutedColor = Color.parseColor("#A0A8B8")
 
+        // Generous padding + clipChildren/clipToPadding = false completely eliminates rectangular shadow corner artifacts!
         thoughtContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.TRANSPARENT)
+            clipChildren = false
+            clipToPadding = false
             visibility = View.GONE
-            setPadding((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt())
+            setPadding((18 * dp).toInt(), (18 * dp).toInt(), (18 * dp).toInt(), (26 * dp).toInt())
         }
 
-        // Centered Action FAB Row above the Thought Card: Pause/Play (⏸/▶) + Stop (✕)
         val fabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            clipChildren = false
+            clipToPadding = false
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = (12 * dp).toInt()
+                bottomMargin = (8 * dp).toInt()
             }
         }
         val fabSize = (48 * dp).toInt()
+        val fabPad = (12 * dp).toInt()
 
-        pauseBtn = TextView(this).apply {
-            text = "⏸"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            elevation = 10 * dp
+        pauseBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(fabPad, fabPad, fabPad, fabPad)
+            elevation = 4 * dp
+            contentDescription = "Pause"
             layoutParams = LinearLayout.LayoutParams(fabSize, fabSize).apply {
-                rightMargin = (12 * dp).toInt()
+                rightMargin = (14 * dp).toInt()
             }
             setOnClickListener {
-                if (inputMode == "ask_user") {
-                    submitOverlayInput()
-                } else {
-                    engine.togglePause()
-                }
+                if (inputMode == "ask_user") submitOverlayInput()
+                else engine.togglePause()
             }
         }
-        styleCircleBtn(pauseBtn, surfaceHighColor, textColor)
+        styleCircleIconBtn(pauseBtn, R.drawable.ic_aura_pause, surfaceHighColor, textColor)
         fabRow.addView(pauseBtn)
 
-        val stopBtn = TextView(this).apply {
-            text = "✕"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            elevation = 10 * dp
+        val stopBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(fabPad, fabPad, fabPad, fabPad)
+            elevation = 4 * dp
+            contentDescription = "Stopp"
             layoutParams = LinearLayout.LayoutParams(fabSize, fabSize)
             setOnClickListener {
                 if (inputMode == "ask_user") {
@@ -309,11 +316,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 }
             }
         }
-        styleCircleBtn(stopBtn, Color.parseColor("#D93025"), Color.WHITE)
+        styleCircleIconBtn(stopBtn, R.drawable.ic_aura_close, Color.parseColor("#D93025"), Color.WHITE)
         fabRow.addView(stopBtn)
         thoughtContainer.addView(fabRow)
 
-        // Material 3 Expressive Surface Card (NO FLAG_BLUR_BEHIND -> clean rounded corners!)
+        // Material 3 Expressive Surface Card — clean 28dp rounded corners, soft unclipped shadow
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 28 * dp
@@ -321,9 +328,11 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         val cardBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             background = cardBg
-            elevation = 12 * dp
-            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
+            elevation = 6 * dp
+            setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (16 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -351,6 +360,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             background = inputBg
             visibility = View.GONE
             setPadding((14 * dp).toInt(), (5 * dp).toInt(), (5 * dp).toInt(), (5 * dp).toInt())
@@ -382,10 +393,12 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         inputRow.addView(overlayInput)
 
         val btnSmall = (40 * dp).toInt()
-        overlayMicBtn = TextView(this).apply {
-            text = "🎤"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
+        val smallPad = (10 * dp).toInt()
+
+        overlayMicBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(smallPad, smallPad, smallPad, smallPad)
+            contentDescription = "Mikrofon"
             layoutParams = LinearLayout.LayoutParams(btnSmall, btnSmall).apply {
                 leftMargin = (6 * dp).toInt()
             }
@@ -397,19 +410,19 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 }
             }
         }
-        styleCircleBtn(overlayMicBtn, colorInt(android.R.color.system_neutral2_700, "#2E3543"), textColor)
+        styleCircleIconBtn(overlayMicBtn, R.drawable.ic_aura_mic, colorInt(android.R.color.system_neutral2_700, "#2E3543"), textColor)
         inputRow.addView(overlayMicBtn)
 
-        val sendBtn = TextView(this).apply {
-            text = "➤"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            gravity = Gravity.CENTER
+        val sendBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(smallPad, smallPad, smallPad, smallPad)
+            contentDescription = "Senden"
             layoutParams = LinearLayout.LayoutParams(btnSmall, btnSmall).apply {
                 leftMargin = (6 * dp).toInt()
             }
             setOnClickListener { submitOverlayInput() }
         }
-        styleCircleBtn(sendBtn, primaryColor, onPrimaryColor)
+        styleCircleIconBtn(sendBtn, R.drawable.ic_aura_send, primaryColor, onPrimaryColor)
         inputRow.addView(sendBtn)
 
         cardBox.addView(inputRow)
@@ -427,7 +440,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (54 * dp).toInt()
+            y = (28 * dp).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
         }
         windowManager.addView(thoughtContainer, thoughtParams)
@@ -464,7 +477,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         val dm = resources.displayMetrics
         val dp = dm.density
         val newGravity = if (atTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        val newY = if (atTop) (dm.heightPixels * 0.28f).toInt() else (54 * dp).toInt()
+        val newY = if (atTop) (dm.heightPixels * 0.25f).toInt() else (28 * dp).toInt()
         if (thoughtParams.gravity != newGravity || thoughtParams.y != newY) {
             thoughtParams.gravity = newGravity
             thoughtParams.y = newY
@@ -484,8 +497,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         if (interactive) {
             if (mode == "interject") {
                 pauseBtn.visibility = View.VISIBLE
-                pauseBtn.text = "▶"
-                styleCircleBtn(pauseBtn, primaryColor, onPrimaryColor)
+                pauseBtn.contentDescription = "Weiter"
+                styleCircleIconBtn(pauseBtn, R.drawable.ic_aura_play, primaryColor, onPrimaryColor)
                 overlayInput.hint = "Zwischenruf eingeben…"
             } else {
                 pauseBtn.visibility = View.GONE
@@ -493,23 +506,22 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             }
             inputRow.visibility = View.VISIBLE
             if (hiddenForCapture) savedThoughtVis = View.VISIBLE else thoughtContainer.visibility = View.VISIBLE
-            // Make window focusable & IME-aware (same proven pattern as Result Card follow-up fix)
             thoughtParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            thoughtParams.y = (18 * dp).toInt()
+            thoughtParams.y = (6 * dp).toInt()
             thoughtParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             thoughtParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 thoughtParams.fitInsetsTypes = WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()
             }
-            if (hiddenForCapture) savedEffectsVis = View.GONE else effectsWebView.visibility = View.GONE
+            setEffectsMode("idle")
         } else {
             hideKeyboard(overlayInput)
             if (voiceTarget == "overlay_input") stopNativeVoice()
             overlayInput.setText("")
             inputRow.visibility = View.GONE
             pauseBtn.visibility = View.VISIBLE
-            pauseBtn.text = "⏸"
-            styleCircleBtn(pauseBtn, surfaceHighColor, textColor)
+            pauseBtn.contentDescription = "Pause"
+            styleCircleIconBtn(pauseBtn, R.drawable.ic_aura_pause, surfaceHighColor, textColor)
             thoughtParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -518,7 +530,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             }
             val dm = resources.displayMetrics
             thoughtParams.gravity = if (lastPreferTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-            thoughtParams.y = if (lastPreferTop) (dm.heightPixels * 0.28f).toInt() else (54 * dp).toInt()
+            thoughtParams.y = if (lastPreferTop) (dm.heightPixels * 0.25f).toInt() else (28 * dp).toInt()
         }
         try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
     }
@@ -547,12 +559,50 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         mainHandler.post { try { hudWebView.evaluateJavascript(js, null) } catch (_: Exception) {} }
     }
 
+    // Smooth native Alpha Fade-In / Fade-Out for wake-up & sleep transitions!
     private fun setEffectsMode(mode: String) {
         mainHandler.post {
-            val targetVis = if (mode == "idle") View.GONE else View.VISIBLE
-            if (hiddenForCapture) savedEffectsVis = targetVis
-            else effectsWebView.visibility = targetVis
-            try { effectsWebView.evaluateJavascript("window.AuraEffects && window.AuraEffects.setMode(${JSONObject.quote(mode)});", null) } catch (_: Exception) {}
+            val wantActive = (mode != "idle")
+            effectsActive = wantActive
+            try {
+                effectsWebView.evaluateJavascript(
+                    "window.AuraEffects && window.AuraEffects.setMode(${JSONObject.quote(mode)});",
+                    null
+                )
+            } catch (_: Exception) {}
+
+            if (hiddenForCapture) {
+                savedEffectsVis = if (wantActive) View.VISIBLE else View.GONE
+                return@post
+            }
+
+            effectsWebView.animate().cancel()
+            if (wantActive) {
+                if (effectsWebView.visibility != View.VISIBLE) {
+                    effectsWebView.alpha = 0f
+                    effectsWebView.visibility = View.VISIBLE
+                }
+                if (effectsWebView.alpha < 0.99f) {
+                    effectsWebView.animate()
+                        .alpha(1f)
+                        .setDuration(380L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                }
+            } else {
+                if (effectsWebView.visibility == View.VISIBLE) {
+                    effectsWebView.animate()
+                        .alpha(0f)
+                        .setDuration(280L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            if (!effectsActive && !hiddenForCapture) {
+                                effectsWebView.visibility = View.GONE
+                            }
+                        }
+                        .start()
+                }
+            }
         }
     }
 
@@ -562,7 +612,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             when (mode) {
                 "prompt" -> {
                     hudParams.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (230 * dp).toInt()
+                    hudParams.height = (260 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -570,7 +620,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 }
                 "result" -> {
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (410 * dp).toInt()
+                    hudParams.height = (430 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     hudParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -578,9 +628,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                     }
                 }
                 "confirm" -> {
-                    // Compact non-focusable bottom pill: underlying app stays 100% interactive for handover/login/2FA!
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (210 * dp).toInt()
+                    hudParams.height = (235 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -697,7 +746,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun setOverlayMicVisual(active: Boolean) {
         val bg = if (active) Color.parseColor("#10B981") else colorInt(android.R.color.system_neutral2_700, "#2E3543")
         val fg = if (active) Color.WHITE else colorInt(android.R.color.system_neutral1_100, "#E6E8F0")
-        styleCircleBtn(overlayMicBtn, bg, fg)
+        styleCircleIconBtn(overlayMicBtn, R.drawable.ic_aura_mic, bg, fg)
     }
 
     private fun startNativeVoice(target: String = "hud", retryCount: Int = 0) {
@@ -837,7 +886,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v2.1.0 bereit")
+            .setContentTitle("AURA v2.1.1 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

@@ -219,8 +219,16 @@
         const wasIdle = (mode === "idle");
         mode = newMode || "idle";
         if (wasIdle && mode !== "idle") {
-          sweepProgress = 0.04;
+          masterOpacity = 0;
+          morphFieldOpacity = 0;
+          sweepProgress = 0.0;
           currentHue = MODE_HUES[mode] || 152;
+          document.body.className = "";
+          if (!rafId) rafId = requestAnimationFrame(renderLoop);
+          requestAnimationFrame(() => {
+            if (mode !== "idle") document.body.className = `state-${mode}`;
+          });
+          return;
         }
         document.body.className = mode !== "idle" ? `state-${mode}` : "";
         if (mode !== "idle" && !rafId) rafId = requestAnimationFrame(renderLoop);

@@ -49,14 +49,14 @@ object AuraStorage {
         "gemini-4-hydrogen" to 20
     )
 
-    val FAST_POOL = listOf("gemini-3.1-flash-lite", "gemini-3.8-flash")
+    val FAST_POOL = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash")
     val ESCALATION_POOL = listOf("gemini-3.8-flash", "gemma-4-31b-it", "gemini-4-hydrogen")
     val FALLBACK_CHAIN = listOf(
         "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
         "gemma-4-26b-a4b-it",
         "gemma-4-31b-it",
-        "gemini-3.5-flash-lite",
         "gemini-4-hydrogen"
     )
 
