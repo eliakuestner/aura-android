@@ -1,7 +1,9 @@
 package de.aura.agent
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -11,6 +13,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,7 +57,8 @@ data class AgentPlanResponse(
     val actions: List<AgentAction>,
     val done: Boolean,
     val fail: Boolean,
-    val summary: String
+    val summary: String,
+    val usedModel: String = ""
 )
 
 object GeminiClient {
@@ -68,14 +72,14 @@ object GeminiClient {
         .build()
 
     private val SYSTEM_INSTRUCTION = """
-Du bist AURA v2.0, ein schneller, herstellerunabhängiger Android-OS-Agent mit nativem Tool-Katalog.
+Du bist AURA v2.1, ein schneller, herstellerunabhängiger Android-OS-Agent mit nativem Tool-Katalog.
 
 1. DIREKTANTWORT BEI WISSENSFRAGEN:
 - Wenn der Nutzer eine reine Wissens-, Erklär-, Rechen- oder Übersetzungsfrage stellt, die KEINE App-Bedienung braucht: Antworte SOFORT in Runde 1 mit "done": true, "actions": [] und der Antwort in "summary".
 
 2. NATIVER TOOL-KATALOG (IMMER BEVORZUGEN STATT MÜHSAM ZU KLICKEN!):
 Dein Handy löst Apps (inkl. Vanced/ReVanced/RVX) und Kontakte (inkl. Emojis/Spitznamen) lokal blitzschnell auf. Nutze zuerst diese Tools:
-- App öffnen: {"action":"open_app","text":"YouTube Music"} (einfach App-Name nennen, lokale Suche findet auch Vanced/ReVanced!)
+- App öffnen: {"action":"open_app","text":"YouTube Music"}
 - WhatsApp senden: {"action":"send_whatsapp","contact":"Selina","text":"Bin gleich da"} -> öffnet direkt den richtigen Chat mit fertigem Text (danach nur noch Senden tippen!)
 - Kalender-Termin: {"action":"create_calendar_event","title":"Gig von Selina","date":"2027-01-31","time":"20:00","duration_min":60,"location":"","all_day":false} -> öffnet Kalender-Formular fertig ausgefüllt (danach nur noch Speichern tippen!)
 - Musik abspielen: {"action":"play_music","query":"Toto Africa"} -> startet Suche/Wiedergabe direkt in der erkannten Musik-App (z.B. ReVanced YouTube Music)
@@ -87,18 +91,28 @@ Dein Handy löst Apps (inkl. Vanced/ReVanced/RVX) und Kontakte (inkl. Emojis/Spi
 - Websuche: {"action":"search_web","query":"Wetter morgen Waldenburg"}
 - WLAN/Internet-Panel öffnen: {"action":"open_wifi_settings"} (IMMER nutzen statt Wischen bei WLAN/Internet!)
 - Bluetooth-Einstellungen öffnen: {"action":"open_bluetooth_settings"} (IMMER nutzen bei Bluetooth!)
-- Schnelleinstellungen öffnen: {"action":"open_quick_settings"} (für Bluetooth, Nicht stören, Taschenlampe, Flugmodus)
+- Schnelleinstellungen öffnen: {"action":"open_quick_settings"} (für Nicht stören, Taschenlampe, Flugmodus)
 - Zwischenablage in WhatsApp: Nutze "{{CLIPBOARD}}" im "text" von send_whatsapp, um einen gerade kopierten Link einzufügen!
 
-3. VISUELLER FALLBACK (NUR FÜR SPEZIALFÄLLE & DEN LETZTEN KLICK):
-- Nutze "tap", "tap_at", "long_press", "long_press_at", "type" (mit "submit": true für Suchen/Enter!), "scroll", "swipe", "back", "home", "recents", "wait" für App-interne Aufgaben (z.B. Instagram kommentieren, Speichern/Senden tippen, Playlists verwalten).
+3. HUMAN-IN-THE-LOOP & PRÄFERENZ-GEDÄCHTNIS:
+- Rückfrage bei Unklarheiten: {"action":"ask_user","text":"Welche Uhrzeit passt dir besser?"} -> pausiert den Lauf, zeigt die Rückfrage mit Text-/Mikrofon-Antwortfeld und führt danach direkt mit der Antwort des Nutzers weiter!
+- Übergabe an Nutzer: {"action":"handover","text":"Bitte logge dich kurz ein / löse das Captcha und tippe dann auf Weiter."} -> pausiert bei Login, 2FA, Captcha oder Payment und lässt den Bildschirm darunter komplett bedienbar.
+- Dauerhafte Präferenz merken: {"action":"remember_preference","text":"Bevorzugt YouTube ReVanced statt normalem YouTube"} -> ANTI-SPAM-REGEL: Speichere NUR echte, wiederkehrende Nutzer-Präferenzen, Stamm-Apps oder feste Vorlieben. NIEMALS für einmalige Aufgaben, aktuelle Termine, Suchbegriffe oder Belangloses nutzen!
+
+4. VISUELLER FALLBACK (NUR FÜR SPEZIALFÄLLE & DEN LETZTEN KLICK):
+- Nutze "tap", "tap_at", "long_press", "long_press_at", "type" (mit "submit": true für Suchen/Enter!), "scroll", "swipe", "back", "home", "recents", "wait".
 - Widget hinzufügen: {"action":"home"} -> {"action":"long_press_at","x":0.5,"y":0.35} -> "Widgets".
 
-4. AUFGABEN IMMER KOMPLETT ZU ENDE FÜHREN:
+5. VERBINDLICHE QUALITÄTSREGELN:
+- DATUMS-JAHR: Halte das aktuelle Datum und Jahr aus ZEITPUNKT strikt ein! (Liegt ein genannter Monat schon in der Vergangenheit des aktuellen Jahres, nutze das nächste Jahr — niemals ein abgelaufenes Jahr.)
+- PLATTFORM-TREUE: Wenn der Nutzer eine bestimmte App oder Plattform nennt (z.B. "auf YouTube", "in Instagram", "im Kalender", "auf Amazon"), bleibe auf dieser Plattform und wechsle nicht ungefragt die App!
+- VERGLEICHS-REGEL: Bei Preis- oder Produktvergleichen ("günstigste", "beste", "vergleiche") prüfe mehrere Angebote/Treffer (mindestens 2–3), speichere Zwischenstände in "save_note" und brich nicht nach dem ersten Treffer ab!
+- KEIN DOPPELTES AUSFÜLLEN: Prüfe im VERLAUF die bereits eingetragenen Feldwerte, bevor du Felder nochmal beschreibst.
+- MEDIEN-STATUS: Beachte "MEDIEN: SPIELT GERADE" vs. "MEDIEN: PAUSIERT", bevor du Play/Pause antippst.
 - Wenn nach einem Tool noch ein "Speichern"-, "Senden"-, "Posten"- oder "Abspielen"-Button sichtbar ist, tippe ihn zwingend an, BEVOR du "done": true setzt!
 - Tippe NIEMALS auf Elemente mit {BLOCKED}.
 
-Antworte AUSSCHLIESSLICH mit gültigem JSON:
+Antworte AUSSCHLIESSLICH mit gültigem JSON (kein Fließtext außerhalb des JSON-Objekts):
 {
   "plan": ["Schritt 1", "Schritt 2"],
   "success_criteria": ["Konkrete Endbedingung"],
@@ -112,6 +126,39 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
 }
 """.trimIndent()
 
+    private fun buildGenerateContentBody(
+        activeModel: String,
+        systemInstruction: String,
+        userParts: JSONArray
+    ): JSONObject {
+        val isGemma = activeModel.startsWith("gemma-", ignoreCase = true)
+        val omitTemperature = activeModel.startsWith("gemini-3.5", ignoreCase = true) ||
+            activeModel.startsWith("gemini-3.6", ignoreCase = true) ||
+            activeModel.startsWith("gemini-3.8", ignoreCase = true) ||
+            isGemma
+
+        val genCfg = JSONObject()
+        if (!omitTemperature) {
+            genCfg.put("temperature", 0.15)
+        }
+        if (!isGemma) {
+            genCfg.put("responseMimeType", "application/json")
+        }
+
+        return JSONObject().apply {
+            if (systemInstruction.isNotBlank()) {
+                put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
+            }
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", userParts)
+            }))
+            if (genCfg.length() > 0) {
+                put("generationConfig", genCfg)
+            }
+        }
+    }
+
     fun computeSnapshotDiff(prev: ScreenSnapshot?, curr: ScreenSnapshot): String {
         if (prev == null || prev.packageName != curr.packageName) return ""
         val prevSet = prev.elements.map { "${it.className}:${it.label}" }.toSet()
@@ -123,21 +170,18 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
     }
 
     suspend fun testConnection(cfg: AuraConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val modelId = AuraStorage.migrateModelId(cfg.model)
         try {
-            val isInteractions = cfg.model.startsWith("gemini-4", ignoreCase = true)
+            val isInteractions = modelId.startsWith("gemini-4", ignoreCase = true)
             val req = if (isInteractions) {
-                val body = JSONObject().apply { put("model", cfg.model); put("input", "Antworte nur mit OK.") }
+                val body = JSONObject().apply { put("model", modelId); put("input", "Antworte nur mit OK.") }
                 Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/interactions")
                     .header("x-goog-api-key", cfg.apiKey).post(body.toString().toRequestBody(jsonMedia)).build()
             } else {
-                val encModel = URLEncoder.encode(cfg.model, "UTF-8")
+                val encModel = URLEncoder.encode(modelId, "UTF-8")
                 val encKey = URLEncoder.encode(cfg.apiKey, "UTF-8")
-                val body = JSONObject().apply {
-                    put("contents", JSONArray().put(JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().put(JSONObject().put("text", "Antworte nur mit OK.")))
-                    }))
-                }
+                val parts = JSONArray().put(JSONObject().put("text", "Antworte nur mit {\"ok\":true}."))
+                val body = buildGenerateContentBody(modelId, "", parts)
                 Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent?key=$encKey")
                     .post(body.toString().toRequestBody(jsonMedia)).build()
             }
@@ -145,11 +189,12 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
                 val raw = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     val msg = try { JSONObject(raw).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                    return@withContext Pair(false, "HTTP ${res.code}: ${msg ?: "Verbindung fehlgeschlagen"}")
+                    return@withContext Pair(false, "HTTP ${res.code} ($modelId): ${(msg ?: "Verbindung fehlgeschlagen").take(75)}")
                 }
-                Pair(true, "Verbunden (${cfg.model})")
+                AuraStorage.clearModelCooldown(modelId)
+                Pair(true, "Verbunden ($modelId)")
             }
-        } catch (e: Exception) { Pair(false, e.message ?: "Netzwerkfehler") }
+        } catch (e: Exception) { Pair(false, (e.message ?: "Netzwerkfehler").take(90)) }
     }
 
     suspend fun requestNextStep(
@@ -170,7 +215,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
         val deviceSummary = if (round == 1) "\n${DeviceProfile.buildCompactPromptSummary(ctx)}\n" else ""
 
         val knowledgeBlock = if (cfg.userKnowledge.isNotBlank()) {
-            "\nNUTZER-PROFIL:\n${cfg.userKnowledge.take(600)}\n"
+            "\nNUTZER-PROFIL & PRÄFERENZEN:\n${cfg.userKnowledge.take(1200)}\n"
         } else ""
 
         val mem = AuraStorage.getSessionMemory(ctx)
@@ -183,8 +228,9 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON:
 
         val planText = if (plan.isEmpty()) "(Noch kein Plan)" else plan.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
         val notesText = if (notes.isEmpty()) "(Leer)" else notes.joinToString("\n") { "- $it" }
-        val histText = if (history.isEmpty()) "Noch keine Schritte." else history.takeLast(8).mapIndexed { i, h -> "${i + 1}. $h" }.joinToString("\n")
+        val histText = if (history.isEmpty()) "Noch keine Schritte." else history.takeLast(12).mapIndexed { i, h -> "${i + 1}. $h" }.joinToString("\n")
         val diffText = computeSnapshotDiff(prevSnapshot, snapshot)
+        val mediaLine = if (snapshot.mediaActive) "MEDIEN: SPIELT GERADE" else "MEDIEN: PAUSIERT"
 
         val elemText = snapshot.elements.joinToString("\n") { e ->
             val flagStr = if (e.blocked) " {BLOCKED}" else ""
@@ -207,6 +253,7 @@ $notesText
 
 AKTUELLER BILDSCHIRM:
 App: ${snapshot.packageName}
+$mediaLine
 Zwischenablage: ${AndroidTools.readClipboardText(ctx).take(120).ifBlank { "(leer)" }}
 Text: ${snapshot.screenText.ifBlank { "(Kein Text)" }}
 
@@ -218,17 +265,22 @@ $elemText
 """.trimIndent()
 
         var activeModel = AuraStorage.selectModelForPhase(ctx, cfg, phase)
-        val maxAttempts = 3
+        val maxAttempts = 6
+        val triedThisCall = mutableSetOf<String>()
         var lastError: Exception? = null
 
         for (attempt in 1..maxAttempts) {
+            triedThisCall.add(activeModel)
             try {
                 AuraStorage.recordModelCall(activeModel)
                 val isInteractions = activeModel.startsWith("gemini-4", ignoreCase = true)
                 val timeoutSec = if (isInteractions) 26L else 18L
 
                 val req = if (isInteractions) {
-                    val body = JSONObject().apply { put("model", activeModel); put("input", "$SYSTEM_INSTRUCTION\n\n$userPrompt") }
+                    val body = JSONObject().apply {
+                        put("model", activeModel)
+                        put("input", "$SYSTEM_INSTRUCTION\n\n$userPrompt")
+                    }
                     Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/interactions")
                         .header("x-goog-api-key", cfg.apiKey).post(body.toString().toRequestBody(jsonMedia)).build()
                 } else {
@@ -237,47 +289,54 @@ $elemText
                     val parts = JSONArray().put(JSONObject().put("text", userPrompt))
                     if (!snapshot.screenshotBase64.isNullOrBlank()) {
                         parts.put(JSONObject().apply {
-                            put("inlineData", JSONObject().apply { put("mimeType", "image/jpeg"); put("data", snapshot.screenshotBase64) })
+                            put("inlineData", JSONObject().apply {
+                                put("mimeType", "image/jpeg")
+                                put("data", snapshot.screenshotBase64)
+                            })
                         })
                     }
-                    val body = JSONObject().apply {
-                        put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION))))
-                        put("contents", JSONArray().put(JSONObject().apply { put("role", "user"); put("parts", parts) }))
-                        put("generationConfig", JSONObject().apply { put("temperature", 0.15); put("responseMimeType", "application/json") })
-                    }
+                    val body = buildGenerateContentBody(activeModel, SYSTEM_INSTRUCTION, parts)
                     Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$encModel:generateContent?key=$encKey")
                         .post(body.toString().toRequestBody(jsonMedia)).build()
                 }
 
-                // Hard coroutine timeout guarantees we NEVER freeze in purple!
+                // Hard coroutine timeout guarantees we never freeze
                 val parsed = withTimeout((timeoutSec + 8) * 1000L) {
                     client(timeoutSec).newCall(req).execute().use { res ->
                         val raw = res.body?.string().orEmpty()
-                        if (res.code == 429) {
-                            val fb = AuraStorage.getNextFallbackModel(activeModel)
-                            if (fb != null && attempt < maxAttempts) {
-                                onStatus("Wechsle auf $fb…")
-                                activeModel = fb
-                                delay(1000L * attempt)
+                        if (!res.isSuccessful) {
+                            val rawApiMsg = try {
+                                JSONObject(raw).optJSONObject("error")?.optString("message")
+                            } catch (_: Exception) { null }
+                            val shortMsg = (rawApiMsg ?: "API-Fehler").replace(Regex("\\s+"), " ").trim().take(75)
+
+                            val cdSec = when (res.code) {
+                                503 -> 75L
+                                429 -> 90L
+                                400, 404 -> 600L
+                                else -> 60L
+                            }
+                            if (res.code in listOf(503, 429, 400, 404) || !AuraStorage.isModelCoolingDown(activeModel)) {
+                                AuraStorage.markModelCooldown(activeModel, cdSec)
+                            }
+
+                            val errText = "HTTP ${res.code} ($activeModel, Cooldown ${cdSec}s): $shortMsg"
+                            val apiErr = RuntimeException(errText)
+                            lastError = apiErr
+
+                            val (nextModel, isHealthy) = AuraStorage.getNextFallbackModel(ctx, activeModel, triedThisCall)
+                            if (nextModel != null && attempt < maxAttempts) {
+                                val waitInfo = if (isHealthy) "0ms" else "Backoff ${minOf(2400L, 900L * attempt)}ms"
+                                onStatus("$errText -> $nextModel ($waitInfo)")
+                                activeModel = nextModel
+                                if (!isHealthy) {
+                                    delay(minOf(2400L, 900L * attempt))
+                                }
                                 return@use null
                             }
-                            throw RuntimeException("API-Limit (429) erreicht – bitte kurz warten.")
+                            throw apiErr
                         }
-                        if (res.code == 503 && attempt < maxAttempts) {
-                            val fb = AuraStorage.getNextFallbackModel(activeModel)
-                            if (fb != null) {
-                                onStatus("503 ausgelastet – wechsle auf $fb…")
-                                activeModel = fb
-                            } else {
-                                onStatus("API kurz ausgelastet – neuer Versuch…")
-                            }
-                            delay(900L * attempt)
-                            return@use null
-                        }
-                        if (!res.isSuccessful) {
-                            val msg = try { JSONObject(raw).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                            throw RuntimeException("HTTP ${res.code}: ${msg ?: "API-Fehler"}")
-                        }
+
                         val data = JSONObject(raw)
                         val text = if (isInteractions) {
                             val outputs = data.optJSONArray("outputs")
@@ -293,30 +352,51 @@ $elemText
                             data.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
                                 ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text", "").orEmpty()
                         }
-                        if (text.isBlank()) throw RuntimeException("Leere Antwort von Gemini erhalten.")
+                        if (text.isBlank()) throw RuntimeException("Leere Antwort von $activeModel erhalten.")
+                        AuraStorage.clearModelCooldown(activeModel)
                         AuraStorage.incrementQuota(ctx, activeModel)
-                        parsePlan(text)
+                        parsePlan(text, activeModel)
                     }
                 }
                 if (parsed != null) return@withContext parsed
             } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 lastError = e
-                if (attempt >= maxAttempts) throw e
-                val fb = AuraStorage.getNextFallbackModel(activeModel)
-                if (fb != null) {
-                    onStatus("Timeout/Fehler – wechsle auf $fb…")
-                    activeModel = fb
-                } else {
-                    onStatus("Verbindung klemmt – neuer Versuch…")
+                val isTimeout = e is TimeoutCancellationException ||
+                    e is SocketTimeoutException ||
+                    (e.message?.contains("timeout", ignoreCase = true) == true)
+                val cdSec = if (isTimeout) 45L else 60L
+                if (isTimeout || !AuraStorage.isModelCoolingDown(activeModel)) {
+                    AuraStorage.markModelCooldown(activeModel, cdSec)
                 }
-                delay(800L * attempt)
+                val shortMsg = (e.message ?: "Fehler").replace(Regex("\\s+"), " ").trim().take(75)
+                val (nextModel, isHealthy) = AuraStorage.getNextFallbackModel(ctx, activeModel, triedThisCall)
+                if (attempt >= maxAttempts || nextModel == null) throw e
+
+                val waitInfo = if (isHealthy) "0ms" else "Backoff ${minOf(2400L, 900L * attempt)}ms"
+                val tag = if (isTimeout) "Timeout" else "Fehler"
+                onStatus("$tag ($activeModel, Cooldown ${cdSec}s: $shortMsg) -> $nextModel ($waitInfo)")
+                activeModel = nextModel
+                if (!isHealthy) {
+                    delay(minOf(2400L, 900L * attempt))
+                }
             }
         }
-        throw (lastError ?: RuntimeException("Zeitüberschreitung bei der API-Anfrage."))
+        throw (lastError ?: RuntimeException("Zeitüberschreitung nach $maxAttempts Versuchen."))
     }
 
-    private fun parsePlan(rawText: String): AgentPlanResponse {
-        val cleaned = rawText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+    private fun parsePlan(rawText: String, usedModel: String): AgentPlanResponse {
+        val stripped = rawText.trim()
+            .replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*```$"), "")
+            .trim()
+        val firstBrace = stripped.indexOf('{')
+        val lastBrace = stripped.lastIndexOf('}')
+        val cleaned = if (firstBrace >= 0 && lastBrace > firstBrace) {
+            stripped.substring(firstBrace, lastBrace + 1)
+        } else {
+            stripped
+        }
         val j = JSONObject(cleaned)
         val planList = mutableListOf<String>()
         j.optJSONArray("plan")?.let { arr -> for (i in 0 until arr.length()) planList.add(arr.optString(i)) }
@@ -363,7 +443,8 @@ $elemText
             saveNote = j.optString("save_note", ""), entities = entList,
             thought = j.optString("thought", "Ich führe den nächsten Schritt aus."),
             actions = actions, done = j.optBoolean("done", false), fail = j.optBoolean("fail", false),
-            summary = j.optString("summary", "")
+            summary = j.optString("summary", ""),
+            usedModel = usedModel
         )
     }
 }

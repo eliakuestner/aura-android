@@ -23,18 +23,24 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Locale
 
@@ -58,12 +64,27 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
     private lateinit var thoughtContainer: LinearLayout
     private lateinit var thoughtTextView: TextView
+    private lateinit var pauseBtn: TextView
+    private lateinit var inputRow: LinearLayout
+    private lateinit var overlayInput: EditText
+    private lateinit var overlayMicBtn: TextView
     private lateinit var thoughtParams: WindowManager.LayoutParams
 
     private lateinit var engine: AuraAgentEngine
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
+
+    private var voiceTarget: String = "hud" // "hud" | "overlay_input"
+    private var inputMode: String = "none"    // "none" | "interject" | "ask_user"
+    private var lastPreferTop: Boolean = false
+
+    // Screenshot self-hide state
+    private var hiddenForCapture: Boolean = false
+    private var savedEffectsVis: Int = View.GONE
+    private var savedHudVis: Int = View.VISIBLE
+    private var savedThoughtVis: Int = View.GONE
+    private var savedCamVis: Int = View.VISIBLE
 
     private fun colorInt(resId: Int, fallbackHex: String): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -99,7 +120,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         val dp = resources.displayMetrics.density
 
-        // WINDOW A: Fullscreen Organic Sweep + Top-Edge Aura + 3D Morph + Edge Glow (100% touch-through)
+        // WINDOW A: Fullscreen Organic Sweep + Top-Edge Aura + 3D Morph + Edge Glow (100% unchanged!)
         effectsWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -124,7 +145,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(effectsWebView, effectsParams)
 
-        // WINDOW B: Compact Interactive HUD (Prompt Top OR Result Card Bottom — never blocks the rest of the screen!)
+        // WINDOW B: Compact Interactive HUD (Prompt Top OR Result Card Bottom OR Handover/Confirm Pille)
         hudWebView = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
@@ -174,17 +195,60 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
         windowManager.addView(cameraTriggerView, cameraTriggerParams)
 
-        // WINDOW D: Modern Material You Thought Pill + Centered Red Stop Button Above
+        // WINDOW D: Material You Thought Pill + Pause/Play + Stop + Collapsible Zwischenruf / ask_user Bar
         buildNativeThoughtWindow(overlayType, dp)
 
         AuraAccessibilityService.dodgeOverlayCallback = { placeAtTop ->
-            mainHandler.post { positionThoughtPill(placeAtTop) }
+            mainHandler.post {
+                lastPreferTop = placeAtTop
+                if (inputMode == "none") positionThoughtPill(placeAtTop)
+            }
         }
+        AuraAccessibilityService.setOverlayHiddenForCaptureCallback = { hidden ->
+            setOverlayHiddenForCapture(hidden)
+        }
+    }
+
+    private suspend fun setOverlayHiddenForCapture(hidden: Boolean) {
+        val done = CompletableDeferred<Unit>()
+        mainHandler.post {
+            if (hidden && !hiddenForCapture) {
+                hiddenForCapture = true
+                savedEffectsVis = effectsWebView.visibility
+                savedHudVis = hudWebView.visibility
+                savedThoughtVis = thoughtContainer.visibility
+                savedCamVis = cameraTriggerView.visibility
+                effectsWebView.visibility = View.INVISIBLE
+                hudWebView.visibility = View.INVISIBLE
+                thoughtContainer.visibility = View.INVISIBLE
+                cameraTriggerView.visibility = View.INVISIBLE
+            } else if (!hidden && hiddenForCapture) {
+                hiddenForCapture = false
+                effectsWebView.visibility = savedEffectsVis
+                hudWebView.visibility = savedHudVis
+                thoughtContainer.visibility = savedThoughtVis
+                cameraTriggerView.visibility = savedCamVis
+            }
+            done.complete(Unit)
+        }
+        withTimeoutOrNull(300L) { done.await() }
+    }
+
+    private fun styleCircleBtn(view: TextView, bgColor: Int, fgColor: Int) {
+        view.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(bgColor)
+        }
+        view.setTextColor(fgColor)
     }
 
     private fun buildNativeThoughtWindow(overlayType: Int, dp: Float) {
         val surfaceColor = colorInt(android.R.color.system_neutral1_900, "#1A1E28")
+        val surfaceHighColor = colorInt(android.R.color.system_neutral2_800, "#252B38")
+        val primaryColor = colorInt(android.R.color.system_accent1_200, "#A8C7FA")
+        val onPrimaryColor = colorInt(android.R.color.system_accent1_800, "#062E6F")
         val textColor = colorInt(android.R.color.system_neutral1_100, "#E6E8F0")
+        val mutedColor = Color.parseColor("#A0A8B8")
 
         thoughtContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -194,39 +258,72 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             setPadding((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt())
         }
 
-        // Centered Material 3 Stop FAB (48dp) above the Material You Thought Card
-        val stopCircleBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#D93025"))
+        // Centered Action FAB Row above the Thought Card: Pause/Play (⏸/▶) + Stop (✕)
+        val fabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (12 * dp).toInt()
+            }
         }
-        val stopSize = (48 * dp).toInt()
+        val fabSize = (48 * dp).toInt()
+
+        pauseBtn = TextView(this).apply {
+            text = "⏸"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            elevation = 10 * dp
+            layoutParams = LinearLayout.LayoutParams(fabSize, fabSize).apply {
+                rightMargin = (12 * dp).toInt()
+            }
+            setOnClickListener {
+                if (inputMode == "ask_user") {
+                    submitOverlayInput()
+                } else {
+                    engine.togglePause()
+                }
+            }
+        }
+        styleCircleBtn(pauseBtn, surfaceHighColor, textColor)
+        fabRow.addView(pauseBtn)
+
         val stopBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = stopCircleBg
             elevation = 10 * dp
-            layoutParams = LinearLayout.LayoutParams(stopSize, stopSize).apply {
-                bottomMargin = (12 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(fabSize, fabSize)
+            setOnClickListener {
+                if (inputMode == "ask_user") {
+                    hideKeyboard(overlayInput)
+                    if (voiceTarget == "overlay_input") stopNativeVoice()
+                    inputMode = "none"
+                    engine.resolveAskUser(null)
+                } else {
+                    engine.stop(silent = false)
+                }
             }
-            setOnClickListener { engine.stop(silent = false) }
         }
-        thoughtContainer.addView(stopBtn)
+        styleCircleBtn(stopBtn, Color.parseColor("#D93025"), Color.WHITE)
+        fabRow.addView(stopBtn)
+        thoughtContainer.addView(fabRow)
 
-        // Clean Material 3 Expressive Surface Card (28dp radius, generous padding, no harsh border)
+        // Material 3 Expressive Surface Card (NO FLAG_BLUR_BEHIND -> clean rounded corners!)
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 28 * dp
             setColor(surfaceColor)
         }
         val cardBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = cardBg
             elevation = 12 * dp
-            setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (16 * dp).toInt())
+            setPadding((18 * dp).toInt(), (14 * dp).toInt(), (18 * dp).toInt(), (14 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -243,8 +340,79 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-
         cardBox.addView(thoughtTextView)
+
+        // Collapsible Input Row (Zwischenruf when paused OR direct Answer when ask_user)
+        val inputBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 24 * dp
+            setColor(surfaceHighColor)
+        }
+        inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = inputBg
+            visibility = View.GONE
+            setPadding((14 * dp).toInt(), (5 * dp).toInt(), (5 * dp).toInt(), (5 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (12 * dp).toInt()
+            }
+        }
+
+        overlayInput = EditText(this).apply {
+            hint = "Zwischenruf eingeben…"
+            setHintTextColor(mutedColor)
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setBackgroundColor(Color.TRANSPARENT)
+            maxLines = 3
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    submitOverlayInput()
+                    true
+                } else false
+            }
+        }
+        inputRow.addView(overlayInput)
+
+        val btnSmall = (40 * dp).toInt()
+        overlayMicBtn = TextView(this).apply {
+            text = "🎤"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(btnSmall, btnSmall).apply {
+                leftMargin = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                if (speechRecognizer != null && voiceTarget == "overlay_input") {
+                    stopNativeVoice()
+                } else {
+                    startNativeVoice(target = "overlay_input")
+                }
+            }
+        }
+        styleCircleBtn(overlayMicBtn, colorInt(android.R.color.system_neutral2_700, "#2E3543"), textColor)
+        inputRow.addView(overlayMicBtn)
+
+        val sendBtn = TextView(this).apply {
+            text = "➤"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(btnSmall, btnSmall).apply {
+                leftMargin = (6 * dp).toInt()
+            }
+            setOnClickListener { submitOverlayInput() }
+        }
+        styleCircleBtn(sendBtn, primaryColor, onPrimaryColor)
+        inputRow.addView(sendBtn)
+
+        cardBox.addView(inputRow)
         thoughtContainer.addView(cardBox)
 
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -261,13 +429,38 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = (54 * dp).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
-
         }
         windowManager.addView(thoughtContainer, thoughtParams)
     }
 
+    private fun submitOverlayInput() {
+        val text = overlayInput.text?.toString()?.trim().orEmpty()
+        val mode = inputMode
+        if (voiceTarget == "overlay_input") stopNativeVoice()
+        overlayInput.setText("")
+        hideKeyboard(overlayInput)
+        if (mode == "ask_user") {
+            if (text.isBlank()) {
+                onToast("Bitte gib eine kurze Antwort ein.", "info")
+                return
+            }
+            setThoughtInputMode("none")
+            engine.resolveAskUser(text)
+        } else {
+            setThoughtInputMode("none")
+            engine.injectInterjectionAndResume(text)
+        }
+    }
+
+    private fun hideKeyboard(view: View) {
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(view.windowToken, 0)
+        } catch (_: Exception) {}
+    }
+
     private fun positionThoughtPill(atTop: Boolean) {
-        if (thoughtContainer.visibility != View.VISIBLE) return
+        if (!hiddenForCapture && thoughtContainer.visibility != View.VISIBLE) return
         val dm = resources.displayMetrics
         val dp = dm.density
         val newGravity = if (atTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
@@ -279,14 +472,66 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         }
     }
 
+    private fun setThoughtInputMode(mode: String) {
+        val dp = resources.displayMetrics.density
+        val surfaceHighColor = colorInt(android.R.color.system_neutral2_800, "#252B38")
+        val primaryColor = colorInt(android.R.color.system_accent1_200, "#A8C7FA")
+        val onPrimaryColor = colorInt(android.R.color.system_accent1_800, "#062E6F")
+        val textColor = colorInt(android.R.color.system_neutral1_100, "#E6E8F0")
+
+        inputMode = mode
+        val interactive = (mode == "interject" || mode == "ask_user")
+        if (interactive) {
+            if (mode == "interject") {
+                pauseBtn.visibility = View.VISIBLE
+                pauseBtn.text = "▶"
+                styleCircleBtn(pauseBtn, primaryColor, onPrimaryColor)
+                overlayInput.hint = "Zwischenruf eingeben…"
+            } else {
+                pauseBtn.visibility = View.GONE
+                overlayInput.hint = "Deine Antwort…"
+            }
+            inputRow.visibility = View.VISIBLE
+            if (hiddenForCapture) savedThoughtVis = View.VISIBLE else thoughtContainer.visibility = View.VISIBLE
+            // Make window focusable & IME-aware (same proven pattern as Result Card follow-up fix)
+            thoughtParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            thoughtParams.y = (18 * dp).toInt()
+            thoughtParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            thoughtParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                thoughtParams.fitInsetsTypes = WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()
+            }
+            if (hiddenForCapture) savedEffectsVis = View.GONE else effectsWebView.visibility = View.GONE
+        } else {
+            hideKeyboard(overlayInput)
+            if (voiceTarget == "overlay_input") stopNativeVoice()
+            overlayInput.setText("")
+            inputRow.visibility = View.GONE
+            pauseBtn.visibility = View.VISIBLE
+            pauseBtn.text = "⏸"
+            styleCircleBtn(pauseBtn, surfaceHighColor, textColor)
+            thoughtParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                thoughtParams.fitInsetsTypes = 0
+            }
+            val dm = resources.displayMetrics
+            thoughtParams.gravity = if (lastPreferTop) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            thoughtParams.y = if (lastPreferTop) (dm.heightPixels * 0.28f).toInt() else (54 * dp).toInt()
+        }
+        try { windowManager.updateViewLayout(thoughtContainer, thoughtParams) } catch (_: Exception) {}
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
         AuraAccessibilityService.dodgeOverlayCallback = null
+        AuraAccessibilityService.setOverlayHiddenForCaptureCallback = null
         engine.stop(silent = true)
-        speechRecognizer?.destroy()
+        releaseRecognizer()
         tts?.shutdown()
         try { windowManager.removeView(thoughtContainer) } catch (_: Exception) {}
         try { windowManager.removeView(cameraTriggerView) } catch (_: Exception) {}
@@ -304,7 +549,9 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
 
     private fun setEffectsMode(mode: String) {
         mainHandler.post {
-            effectsWebView.visibility = if (mode == "idle") View.GONE else View.VISIBLE
+            val targetVis = if (mode == "idle") View.GONE else View.VISIBLE
+            if (hiddenForCapture) savedEffectsVis = targetVis
+            else effectsWebView.visibility = targetVis
             try { effectsWebView.evaluateJavascript("window.AuraEffects && window.AuraEffects.setMode(${JSONObject.quote(mode)});", null) } catch (_: Exception) {}
         }
     }
@@ -322,7 +569,6 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) hudParams.fitInsetsTypes = 0
                 }
                 "result" -> {
-                    // Compact bottom window that respects IME insets so keyboard pushes it cleanly upward!
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                     hudParams.height = (410 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -332,12 +578,14 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                     }
                 }
                 "confirm" -> {
+                    // Compact non-focusable bottom pill: underlying app stays 100% interactive for handover/login/2FA!
                     hudParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    hudParams.height = (260 * dp).toInt()
+                    hudParams.height = (210 * dp).toInt()
                     hudParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) hudParams.fitInsetsTypes = 0
                 }
                 else -> {
                     hudParams.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -361,44 +609,82 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     override fun onHudUpdate(running: Boolean, round: Int, message: String, phase: String, preferTop: Boolean) {
         val isThinking = running && (phase == "thinking" || phase == "verifying")
         val effectMode = when {
-            !running -> "idle"
+            !running || inputMode != "none" -> "idle"
             isThinking -> "thinking"
             else -> "acting"
         }
         mainHandler.post {
+            lastPreferTop = preferTop
+            val targetVis = if (running) View.VISIBLE else View.GONE
+            if (hiddenForCapture) savedThoughtVis = targetVis
+            else thoughtContainer.visibility = targetVis
             if (running) {
-                thoughtContainer.visibility = View.VISIBLE
                 if (message.isNotBlank()) thoughtTextView.text = message
-                positionThoughtPill(preferTop)
-            } else {
-                thoughtContainer.visibility = View.GONE
+                if (inputMode == "none") positionThoughtPill(preferTop)
+            } else if (inputMode != "none") {
+                setThoughtInputMode("none")
             }
         }
         setEffectsMode(effectMode)
         evalHud("window.AuraUI && window.AuraUI.setRunning($running);")
     }
 
+    override fun onPauseStateChanged(paused: Boolean, message: String) {
+        mainHandler.post {
+            if (message.isNotBlank()) thoughtTextView.text = message
+            if (paused) setThoughtInputMode("interject")
+            else if (inputMode == "interject") setThoughtInputMode("none")
+        }
+    }
+
+    override fun onAskUser(question: String) {
+        mainHandler.post {
+            thoughtTextView.text = question
+            setThoughtInputMode("ask_user")
+            setEffectsMode("idle")
+        }
+    }
+
+    override fun onHandover(message: String) {
+        mainHandler.post {
+            if (inputMode != "none") setThoughtInputMode("none")
+            if (hiddenForCapture) savedThoughtVis = View.GONE
+            else thoughtContainer.visibility = View.GONE
+            setEffectsMode("idle")
+        }
+        evalHud("window.AuraUI && window.AuraUI.showHandover(${JSONObject.quote(message)});")
+    }
+
     override fun onResult(text: String, speak: Boolean) {
-        mainHandler.post { thoughtContainer.visibility = View.GONE }
+        mainHandler.post {
+            if (inputMode != "none") setThoughtInputMode("none")
+            if (hiddenForCapture) savedThoughtVis = View.GONE
+            else thoughtContainer.visibility = View.GONE
+        }
         setEffectsMode("idle")
         evalHud("window.AuraUI && window.AuraUI.showResult(${JSONObject.quote(text)});")
         if (speak) tts?.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "aura_res")
     }
 
-    // Native Android Toast: 100% touch-through, never blocks the screen after tapping the red X!
     override fun onToast(text: String, type: String) {
-        mainHandler.post {
-            Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-        }
+        mainHandler.post { Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
     }
 
     override fun onAskConfirm(label: String) {
-        mainHandler.post { thoughtContainer.visibility = View.GONE }
+        mainHandler.post {
+            if (inputMode != "none") setThoughtInputMode("none")
+            if (hiddenForCapture) savedThoughtVis = View.GONE
+            else thoughtContainer.visibility = View.GONE
+        }
         evalHud("window.AuraUI && window.AuraUI.showConfirm(${JSONObject.quote(label)});")
     }
 
     override fun onAskContinue(message: String) {
-        mainHandler.post { thoughtContainer.visibility = View.GONE }
+        mainHandler.post {
+            if (inputMode != "none") setThoughtInputMode("none")
+            if (hiddenForCapture) savedThoughtVis = View.GONE
+            else thoughtContainer.visibility = View.GONE
+        }
         evalHud("window.AuraUI && window.AuraUI.showContinue(${JSONObject.quote(message)});")
     }
 
@@ -408,44 +694,78 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         speechRecognizer = null
     }
 
-    private fun startNativeVoice(retryCount: Int = 0) {
+    private fun setOverlayMicVisual(active: Boolean) {
+        val bg = if (active) Color.parseColor("#10B981") else colorInt(android.R.color.system_neutral2_700, "#2E3543")
+        val fg = if (active) Color.WHITE else colorInt(android.R.color.system_neutral1_100, "#E6E8F0")
+        styleCircleBtn(overlayMicBtn, bg, fg)
+    }
+
+    private fun startNativeVoice(target: String = "hud", retryCount: Int = 0) {
         mainHandler.post {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                 onToast("Spracherkennung auf diesem Gerät nicht verfügbar.", "error")
                 return@post
             }
+            voiceTarget = target
             releaseRecognizer()
-            // Brief delay ensures Android SpeechService binder is cleanly released before re-opening!
             mainHandler.postDelayed({
                 try {
                     speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                         setRecognitionListener(object : RecognitionListener {
                             override fun onReadyForSpeech(params: Bundle?) {
                                 setEffectsMode("listening")
-                                evalHud("window.AuraUI.setVoiceListening(true);")
+                                if (voiceTarget == "overlay_input") {
+                                    setOverlayMicVisual(true)
+                                    overlayInput.hint = "Ich höre zu…"
+                                } else {
+                                    evalHud("window.AuraUI.setVoiceListening(true);")
+                                }
                             }
                             override fun onBeginningOfSpeech() {}
                             override fun onRmsChanged(rmsdB: Float) {}
                             override fun onBufferReceived(buffer: ByteArray?) {}
-                            override fun onEndOfSpeech() { evalHud("window.AuraUI.setVoiceListening(false);") }
+                            override fun onEndOfSpeech() {
+                                if (voiceTarget == "overlay_input") setOverlayMicVisual(false)
+                                else evalHud("window.AuraUI.setVoiceListening(false);")
+                            }
                             override fun onError(error: Int) {
                                 releaseRecognizer()
                                 if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && retryCount < 1) {
-                                    mainHandler.postDelayed({ startNativeVoice(retryCount + 1) }, 260L)
+                                    mainHandler.postDelayed({ startNativeVoice(target, retryCount + 1) }, 260L)
                                     return
                                 }
                                 setEffectsMode("idle")
-                                evalHud("window.AuraUI.setVoiceListening(false);")
+                                if (voiceTarget == "overlay_input") {
+                                    setOverlayMicVisual(false)
+                                    overlayInput.hint = if (inputMode == "ask_user") "Deine Antwort…" else "Zwischenruf eingeben…"
+                                } else {
+                                    evalHud("window.AuraUI.setVoiceListening(false);")
+                                }
                             }
                             override fun onPartialResults(partialResults: Bundle?) {
                                 val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                                if (text.isNotBlank()) evalHud("window.AuraUI.setVoicePartial(${JSONObject.quote(text)});")
+                                if (text.isBlank()) return
+                                if (voiceTarget == "overlay_input") {
+                                    overlayInput.setText(text)
+                                    overlayInput.setSelection(text.length)
+                                } else {
+                                    evalHud("window.AuraUI.setVoicePartial(${JSONObject.quote(text)});")
+                                }
                             }
                             override fun onResults(results: Bundle?) {
                                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                                 releaseRecognizer()
-                                if (text.isBlank()) setEffectsMode("idle")
-                                evalHud("window.AuraUI.setVoiceResult(${JSONObject.quote(text)});")
+                                setEffectsMode("idle")
+                                if (voiceTarget == "overlay_input") {
+                                    setOverlayMicVisual(false)
+                                    overlayInput.hint = if (inputMode == "ask_user") "Deine Antwort…" else "Zwischenruf eingeben…"
+                                    if (text.isNotBlank()) {
+                                        overlayInput.setText(text)
+                                        submitOverlayInput()
+                                    }
+                                } else {
+                                    evalHud("window.AuraUI.setVoiceResult(${JSONObject.quote(text)});")
+                                }
                             }
                             override fun onEvent(eventType: Int, params: Bundle?) {}
                         })
@@ -459,7 +779,8 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
                 } catch (_: Exception) {
                     releaseRecognizer()
                     setEffectsMode("idle")
-                    evalHud("window.AuraUI.setVoiceListening(false);")
+                    if (voiceTarget == "overlay_input") setOverlayMicVisual(false)
+                    else evalHud("window.AuraUI.setVoiceListening(false);")
                 }
             }, 140L)
         }
@@ -469,7 +790,12 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         mainHandler.post {
             releaseRecognizer()
             setEffectsMode("idle")
-            evalHud("window.AuraUI.setVoiceListening(false);")
+            if (voiceTarget == "overlay_input") {
+                setOverlayMicVisual(false)
+                overlayInput.hint = if (inputMode == "ask_user") "Deine Antwort…" else "Zwischenruf eingeben…"
+            } else {
+                evalHud("window.AuraUI.setVoiceListening(false);")
+            }
         }
     }
 
@@ -492,7 +818,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
         @JavascriptInterface fun stopAgent() = engine.stop(silent = false)
         @JavascriptInterface fun resolveConfirm(allowed: Boolean) = engine.resolveConfirm(allowed)
         @JavascriptInterface fun resolveContinue(wantsMore: Boolean) = engine.resolveContinue(wantsMore)
-        @JavascriptInterface fun startVoiceInput() = startNativeVoice()
+        @JavascriptInterface fun startVoiceInput() = startNativeVoice("hud")
         @JavascriptInterface fun stopVoiceInput() = stopNativeVoice()
         @JavascriptInterface fun copyText(text: String) {
             val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -511,7 +837,7 @@ class AuraOverlayService : Service(), AuraAgentEngine.UiCallback {
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AURA v2.0.4 bereit")
+            .setContentTitle("AURA v2.1.0 bereit")
             .setContentText("Tippe auf die Frontkamera, um AURA zu starten.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)

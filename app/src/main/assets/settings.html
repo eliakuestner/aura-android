@@ -191,7 +191,7 @@
           <div class="brand-orb"></div>
           <div>
             <h1>AURA</h1>
-            <span class="chip-ver">v2.0.4 · Tool Engine</span>
+            <span class="chip-ver">v2.1.0 · Master Engine</span>
           </div>
         </div>
       </header>
@@ -252,8 +252,11 @@
           <label class="field">
             <span class="label">Standard-Modell</span>
             <select id="cfg-model">
-              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
               <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+              <option value="gemma-4-26b-a4b-it">gemma-4-26b-a4b-it</option>
+              <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
               <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
             </select>
           </label>
@@ -269,7 +272,7 @@
         <label class="switch-row">
           <div class="switch-label">
             <span class="switch-title">Dual-Pool Auto-Routing</span>
-            <span class="switch-sub">Rotiert 3.5-Lite + 3.1-Lite + Gemma Fallback</span>
+            <span class="switch-sub">3.1L (10 RPM Prio) → 3.8F → Gemma4 → 3.5L → H4 (Smart-Cooldown)</span>
           </div>
           <input id="cfg-autoroute" type="checkbox" checked>
           <span class="m3-switch"></span>
@@ -303,8 +306,10 @@
       <section class="m3-card">
         <span class="card-title">Tageskontingent & Memory</span>
         <div class="quota-chips">
-          <span class="q-chip">3.5-Lite: <b id="q-35">0/500</b></span>
-          <span class="q-chip">3.1-Lite: <b id="q-31">0/500</b></span>
+          <span class="q-chip">3.1L: <b id="q-31">0/500</b></span>
+          <span class="q-chip">3.8F: <b id="q-38">0/250</b></span>
+          <span class="q-chip">Gemma4: <b id="q-g4">0</b></span>
+          <span class="q-chip">3.5L: <b id="q-35">0/500</b></span>
           <span class="q-chip">H4: <b id="q-h4">0/20</b></span>
           <span class="q-chip">Memory: <b id="q-mem">0</b></span>
         </div>
@@ -461,7 +466,8 @@
       if (!window.SettingsBridge) return;
       const cfg = JSON.parse(window.SettingsBridge.getConfigJson());
       $("#cfg-apikey").value = cfg.apiKey || "";
-      $("#cfg-model").value = cfg.model || "gemini-3.5-flash-lite";
+      $("#cfg-model").value = cfg.model || "gemini-3.1-flash-lite";
+      if (!$("#cfg-model").value) $("#cfg-model").value = "gemini-3.1-flash-lite";
       $("#cfg-maxrounds").value = cfg.maxRounds || 12;
       $("#cfg-autoroute").checked = cfg.autoRouting !== false;
       $("#cfg-vision").checked = cfg.visionEnabled !== false;
@@ -488,8 +494,11 @@
       btnOverlay.classList.toggle("running", !!st.overlayRunning);
 
       $("#apps-count-title").textContent = `${st.installedAppsCount || 0} Apps erkannt`;
-      $("#q-35").textContent = `${st.flash35Count || 0}/500`;
       $("#q-31").textContent = `${st.flash31Count || 0}/500`;
+      $("#q-38").textContent = `${st.flash38Count || 0}/250`;
+      const g26 = st.gemma26Count || 0, g31 = st.gemma31Count || 0;
+      $("#q-g4").textContent = `${g26 + g31}/28800`;
+      $("#q-35").textContent = `${st.flash35Count || 0}/500`;
       $("#q-h4").textContent = `${st.hydrogenCount || 0}/20`;
       $("#q-mem").textContent = `${st.memoryCount || 0}`;
 

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
@@ -18,7 +19,9 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
@@ -43,13 +46,15 @@ data class ScreenSnapshot(
     val screenText: String,
     val elements: List<UiElement>,
     val screenshotBase64: String? = null,
-    val keyboardOpen: Boolean = false
+    val keyboardOpen: Boolean = false,
+    val mediaActive: Boolean = false
 )
 
 data class TypeResult(
     val typedOk: Boolean,
     val submittedOk: Boolean,
-    val detail: String
+    val detail: String,
+    val targetLabel: String = ""
 )
 
 class AuraAccessibilityService : AccessibilityService() {
@@ -61,6 +66,9 @@ class AuraAccessibilityService : AccessibilityService() {
 
         @Volatile
         var dodgeOverlayCallback: ((Boolean) -> Unit)? = null
+
+        @Volatile
+        var setOverlayHiddenForCaptureCallback: (suspend (Boolean) -> Unit)? = null
     }
 
     private val nodeMap = mutableMapOf<Int, AccessibilityNodeInfo>()
@@ -80,6 +88,11 @@ class AuraAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
     override fun onDestroy() { super.onDestroy(); if (instance === this) instance = null }
+
+    fun isMediaPlaying(): Boolean = try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.isMusicActive
+    } catch (_: Exception) { false }
 
     fun isKeyboardOpen(): Boolean {
         return try {
@@ -143,7 +156,8 @@ class AuraAccessibilityService : AccessibilityService() {
                 screenText = "(Kein aktives Fenster erkannt)",
                 elements = emptyList(),
                 screenshotBase64 = screenshotBase64,
-                keyboardOpen = kbOpen
+                keyboardOpen = kbOpen,
+                mediaActive = isMediaPlaying()
             )
         }
 
@@ -217,35 +231,44 @@ class AuraAccessibilityService : AccessibilityService() {
         }
 
         for (r in filteredRoots) traverse(r, 0)
-        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64, kbOpen)
+        return ScreenSnapshot(pkg, textParts.distinct().joinToString(" · ").take(1800), elements, screenshotBase64, kbOpen, isMediaPlaying())
     }
 
     suspend fun takeVisionScreenshotBase64(): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return withTimeoutOrNull(4500L) {
-            suspendCancellableCoroutine { cont ->
-                try {
-                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            try {
-                                val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                                screenshot.hardwareBuffer.close()
-                                if (hwBitmap == null) { if (cont.isActive) cont.resume(null); return }
-                                val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                hwBitmap.recycle()
-                                val targetW = 480
-                                val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
-                                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
-                                if (scaled !== soft) soft.recycle()
-                                val baos = ByteArrayOutputStream()
-                                scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
-                                scaled.recycle()
-                                if (cont.isActive) cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
-                            } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
-                        }
-                        override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
-                    })
-                } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
+        // Hide all AURA overlay views for ~100ms so Gemini never reads our own UI in the screenshot
+        setOverlayHiddenForCaptureCallback?.invoke(true)
+        delay(100L)
+        return try {
+            withTimeoutOrNull(4500L) {
+                suspendCancellableCoroutine { cont ->
+                    try {
+                        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                try {
+                                    val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                    screenshot.hardwareBuffer.close()
+                                    if (hwBitmap == null) { if (cont.isActive) cont.resume(null); return }
+                                    val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    hwBitmap.recycle()
+                                    val targetW = 480
+                                    val scale = targetW.toFloat() / soft.width.coerceAtLeast(1)
+                                    val scaled = if (scale < 1f) Bitmap.createScaledBitmap(soft, targetW, (soft.height * scale).toInt().coerceAtLeast(1), true) else soft
+                                    if (scaled !== soft) soft.recycle()
+                                    val baos = ByteArrayOutputStream()
+                                    scaled.compress(Bitmap.CompressFormat.JPEG, 65, baos)
+                                    scaled.recycle()
+                                    if (cont.isActive) cont.resume(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
+                                } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
+                            }
+                            override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
+                        })
+                    } catch (_: Exception) { if (cont.isActive) cont.resume(null) }
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                setOverlayHiddenForCaptureCallback?.invoke(false)
             }
         }
     }
@@ -348,6 +371,11 @@ class AuraAccessibilityService : AccessibilityService() {
         }
 
         val targetClass = target.className?.toString()?.substringAfterLast('.') ?: "View"
+        val hintLbl = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) target.hintText?.toString()?.trim().orEmpty() else ""
+        val targetLabel = (id?.let { labelMap[it] }.orEmpty()
+            .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
+            .ifBlank { hintLbl }
+            .ifBlank { targetClass }).take(36)
 
         if (!target.isFocused) {
             val r = Rect(); target.getBoundsInScreen(r)
@@ -397,7 +425,7 @@ class AuraAccessibilityService : AccessibilityService() {
         }
 
         val detail = "target=$targetClass focused=${target.isFocused} method=$methodUsed typed=$typedOk submitReq=$submit imeEnter=$submittedOk"
-        return TypeResult(typedOk, submittedOk, detail)
+        return TypeResult(typedOk, submittedOk, detail, targetLabel)
     }
 
     suspend fun scrollScreen(direction: String): Boolean {

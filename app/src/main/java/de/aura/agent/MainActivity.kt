@@ -103,8 +103,14 @@ class MainActivity : AppCompatActivity() {
                 put("overlayRunning", AuraOverlayService.isRunning)
                 put("installedAppsCount", profile.apps.size)
                 put("deviceSummary", DeviceProfile.getUiSummary(this@MainActivity))
-                put("flash35Count", counts["gemini-3.5-flash-lite"] ?: 0)
+                val gemma26 = counts["gemma-4-26b-a4b-it"] ?: 0
+                val gemma31 = counts["gemma-4-31b-it"] ?: 0
                 put("flash31Count", counts["gemini-3.1-flash-lite"] ?: 0)
+                put("flash38Count", counts["gemini-3.8-flash"] ?: 0)
+                put("gemma26Count", gemma26)
+                put("gemma31Count", gemma31)
+                put("gemma4Count", gemma26 + gemma31)
+                put("flash35Count", counts["gemini-3.5-flash-lite"] ?: 0)
                 put("hydrogenCount", counts["gemini-4-hydrogen"] ?: 0)
                 put("memoryCount", mem.size)
             }.toString()

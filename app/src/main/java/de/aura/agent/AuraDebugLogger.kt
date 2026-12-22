@@ -100,9 +100,9 @@ object AuraDebugLogger {
             val obj = arr.getJSONObject(i)
             if (obj.optString("id") == runId) {
                 obj.put("status", status)
-                obj.put("summary", summary.take(300))
+                obj.put("summary", summary.take(600))
                 val entries = obj.optJSONArray("entries") ?: JSONArray()
-                entries.put("[${nowTime()}] [ENDE] Status=$status | ${summary.take(300)}")
+                entries.put("[${nowTime()}] [ENDE] Status=$status | ${summary.take(600)}")
                 obj.put("entries", entries)
                 saveArray(ctx, arr)
                 break

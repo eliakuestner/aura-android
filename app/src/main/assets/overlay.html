@@ -402,7 +402,8 @@
         syncWindowMode();
       },
       showConfirm(label) { applyDynamicTheme(); confirmText.textContent = `„${label}“ ausführen?`; confirmPill.classList.add("visible"); syncWindowMode(); },
-      showContinue(text) { applyDynamicTheme(); continueText.textContent = text || "Ich komme nicht weiter – weitermachen?"; continuePill.classList.add("visible"); syncWindowMode(); },
+      showContinue(text) { applyDynamicTheme(); document.getElementById("continueNo").textContent = "Stopp"; document.getElementById("continueYes").textContent = "Weiter"; continueText.textContent = text || "Ich komme nicht weiter – weitermachen?"; continuePill.classList.add("visible"); syncWindowMode(); },
+      showHandover(text) { applyDynamicTheme(); document.getElementById("continueNo").textContent = "Abbrechen"; document.getElementById("continueYes").textContent = "Weiter"; continueText.textContent = text || "Bitte erledige kurz den manuellen Schritt und tippe dann auf Weiter."; continuePill.classList.add("visible"); syncWindowMode(); },
       setVoiceListening(active) {
         listening = !!active;
         const activeBtn = voiceTarget === "followup" ? followupMicBtn : micBtn;
